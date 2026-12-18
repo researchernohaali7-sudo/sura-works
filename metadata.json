@@ -1,0 +1,6 @@
+{
+  "name": "SURA | سُرى — Hajj & Umrah Operations Platform",
+  "description": "Intelligent complaint management, contractual accountability, and operational intelligence platform for Hajj and Umrah services.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

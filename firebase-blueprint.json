@@ -1,0 +1,245 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public workspace preferences for an authenticated SURA user (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "workspaceRole": { "type": "string", "enum": ["pilgrim", "operator", "provider"] },
+        "assignedProviderId": { "type": "string", "maxLength": 128 },
+        "preferredLang": { "type": "string", "enum": ["ar", "en"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "workspaceRole", "preferredLang", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Owner-isolated PII contact record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "ServiceProvider": {
+      "title": "ServiceProvider",
+      "description": "Simulated or configured Hajj/Umrah service provider directory record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["accommodation", "transport", "catering", "guidance", "sanitation", "medical", "safety", "other"] },
+        "primaryArea": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "contactDeskLabel": { "type": "string", "maxLength": 120 },
+        "licenseCodeLabel": { "type": "string", "maxLength": 64 },
+        "isSimulated": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameAr", "nameEn", "category", "primaryArea", "isSimulated", "active", "createdAt"]
+    },
+    "ServiceObligation": {
+      "title": "ServiceObligation",
+      "description": "Configurable sample SLA obligation template (not an official government contract).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "category": { "type": "string", "enum": ["accommodation", "transport", "catering", "guidance", "sanitation", "medical", "safety", "other"] },
+        "titleAr": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "titleEn": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "clauseSummaryAr": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "clauseSummaryEn": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "slaHours": { "type": "number" },
+        "severityDefault": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "isSimulated": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "category", "titleAr", "titleEn", "clauseSummaryAr", "clauseSummaryEn", "slaHours", "severityDefault", "isSimulated", "createdAt"]
+    },
+    "EscalationPolicy": {
+      "title": "EscalationPolicy",
+      "description": "Configurable internal SLA escalation threshold template.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameAr": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "urgency": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "warnAtPercent": { "type": "number" },
+        "level1AfterHoursOverdue": { "type": "number" },
+        "level2AfterHoursOverdue": { "type": "number" },
+        "actionLabelEn": { "type": "string", "maxLength": 240 },
+        "actionLabelAr": { "type": "string", "maxLength": 240 },
+        "isSimulated": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameAr", "nameEn", "urgency", "warnAtPercent", "level1AfterHoursOverdue", "level2AfterHoursOverdue", "isSimulated", "updatedAt"]
+    },
+    "OperationalCase": {
+      "title": "OperationalCase",
+      "description": "Core traceable Hajj/Umrah complaint case shared across Pilgrim, Operations, and Provider portals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseRef": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^SURA-[0-9]{4}-[A-Z0-9]{4,8}$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "titleAr": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "titleEn": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 4000 },
+        "sourceLanguage": { "type": "string", "enum": ["ar", "en"] },
+        "intakeChannel": { "type": "string", "enum": ["web_text", "voice", "simulated_nusuk", "simulated_1966", "simulated_tawakkalna"] },
+        "category": { "type": "string", "enum": ["accommodation", "transport", "catering", "guidance", "sanitation", "medical", "safety", "other"] },
+        "subCategory": { "type": "string", "maxLength": 120 },
+        "area": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "locationDetail": { "type": "string", "maxLength": 240 },
+        "urgency": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
+        "status": { "type": "string", "enum": ["received", "ai_analyzed", "classified", "assigned", "provider_response", "verification", "resolved", "escalated"] },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "providerNameAr": { "type": "string", "maxLength": 160 },
+        "providerNameEn": { "type": "string", "maxLength": 160 },
+        "obligationId": { "type": "string", "maxLength": 128 },
+        "obligationCode": { "type": "string", "maxLength": 64 },
+        "slaHours": { "type": "number" },
+        "slaDeadlineMs": { "type": "number" },
+        "assignedOperatorLabel": { "type": "string", "maxLength": 120 },
+        "aiSummaryAr": { "type": "string", "maxLength": 1200 },
+        "aiSummaryEn": { "type": "string", "maxLength": 1200 },
+        "priorityRationale": { "type": "string", "maxLength": 800 },
+        "duplicateOfCaseId": { "type": "string", "maxLength": 128 },
+        "providerResponseText": { "type": "string", "maxLength": 2500 },
+        "providerRespondedAtMs": { "type": "number" },
+        "resolutionSummary": { "type": "string", "maxLength": 2000 },
+        "resolvedAtMs": { "type": "number" },
+        "escalationLevel": { "type": "number" },
+        "escalationReason": { "type": "string", "maxLength": 1000 },
+        "isSimulated": { "type": "boolean" },
+        "isDemoSandbox": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "caseRef", "reporterUid", "titleAr", "titleEn", "description",
+        "sourceLanguage", "intakeChannel", "category", "area", "urgency", "status",
+        "slaHours", "slaDeadlineMs", "escalationLevel", "isSimulated", "isDemoSandbox",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CasePrivateContact": {
+      "title": "CasePrivateContact",
+      "description": "Isolated pilgrim contact details for a case (owner or admin only).",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "contactPhone": { "type": "string", "maxLength": 40 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "simulatedRef": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["caseId", "reporterUid", "createdAt"]
+    },
+    "CaseEvent": {
+      "title": "CaseEvent",
+      "description": "Append-only operational audit trail event attached to a case.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorRole": { "type": "string", "enum": ["pilgrim", "ai_assistant", "operator", "provider", "system"] },
+        "actorLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actionType": { "type": "string", "enum": ["received", "ai_analyzed", "classified", "assigned", "provider_responded", "evidence_added", "verified", "resolved", "escalated", "sla_flagged", "note_added"] },
+        "summaryAr": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "summaryEn": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "caseId", "actorUid", "actorRole", "actorLabel", "actionType", "summaryAr", "summaryEn", "createdAt"]
+    },
+    "CaseEvidence": {
+      "title": "CaseEvidence",
+      "description": "Evidence metadata record linked to a case (no raw base64 blobs stored in Firestore).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploadedByRole": { "type": "string", "enum": ["pilgrim", "provider", "operator"] },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "sizeBytes": { "type": "number" },
+        "sha256Short": { "type": "string", "maxLength": 64 },
+        "caption": { "type": "string", "maxLength": 400 },
+        "sampleAssetPath": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "caseId", "uploadedByUid", "uploadedByRole", "fileName", "mimeType", "sizeBytes", "createdAt"]
+    },
+    "AppSentinel": {
+      "title": "AppSentinel",
+      "description": "Metadata marker preventing repeated demo seeding.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seededByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seededAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "seededByUid", "seededAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User workspace preferences without PII."
+    },
+    "/users/{uid}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-isolated private contact information."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AppSentinel" },
+      "description": "Read-only admin membership marker collection."
+    },
+    "/providers/{providerId}": {
+      "schema": { "$ref": "#/entities/ServiceProvider" },
+      "description": "Configured/simulated service providers directory."
+    },
+    "/obligations/{obligationId}": {
+      "schema": { "$ref": "#/entities/ServiceObligation" },
+      "description": "Configurable sample service obligation templates."
+    },
+    "/escalationPolicies/{policyId}": {
+      "schema": { "$ref": "#/entities/EscalationPolicy" },
+      "description": "Configurable internal escalation rules."
+    },
+    "/cases/{caseId}": {
+      "schema": { "$ref": "#/entities/OperationalCase" },
+      "description": "Core operational complaint cases shared across portals."
+    },
+    "/cases/{caseId}/private/contact": {
+      "schema": { "$ref": "#/entities/CasePrivateContact" },
+      "description": "Isolated pilgrim PII for a specific case."
+    },
+    "/cases/{caseId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CaseEvent" },
+      "description": "Append-only chronological audit history per case."
+    },
+    "/cases/{caseId}/evidence/{evidenceId}": {
+      "schema": { "$ref": "#/entities/CaseEvidence" },
+      "description": "Evidence file metadata and verification checksums per case."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "#/entities/AppSentinel" },
+      "description": "Platform metadata sentinel docs (e.g., demo_seed)."
+    }
+  }
+}

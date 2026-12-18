@@ -1,0 +1,421 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Reusable Hardened Helper Primitives
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'researchernohaali7@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isValidCategory(val) {
+      return val is string && val in [
+        'accommodation', 'transport', 'catering', 'guidance',
+        'sanitation', 'medical', 'safety', 'other'
+      ];
+    }
+
+    function isValidUrgency(val) {
+      return val is string && val in ['critical', 'high', 'medium', 'low'];
+    }
+
+    function isValidCaseStatus(val) {
+      return val is string && val in [
+        'received', 'ai_analyzed', 'classified', 'assigned',
+        'provider_response', 'verification', 'resolved', 'escalated'
+      ];
+    }
+
+    function isValidChannel(val) {
+      return val is string && val in [
+        'web_text', 'voice', 'simulated_nusuk', 'simulated_1966', 'simulated_tawakkalna'
+      ];
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints (called on BOTH create & update; no diff/existing)
+    // ------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'workspaceRole', 'preferredLang', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'workspaceRole', 'assignedProviderId', 'preferredLang', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.workspaceRole is string && data.workspaceRole in ['pilgrim', 'operator', 'provider']
+        && isValidOptionalString(data, 'assignedProviderId', 128)
+        && data.preferredLang is string && data.preferredLang in ['ar', 'en']
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidOptionalString(data, 'email', 200)
+        && isValidOptionalString(data, 'phone', 40)
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidProvider(data) {
+      return data.keys().hasAll(['id', 'nameAr', 'nameEn', 'category', 'primaryArea', 'isSimulated', 'active', 'createdAt'])
+        && data.keys().hasOnly(['id', 'nameAr', 'nameEn', 'category', 'primaryArea', 'contactDeskLabel', 'licenseCodeLabel', 'isSimulated', 'active', 'createdAt'])
+        && isValidId(data.id)
+        && data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 160
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 160
+        && isValidCategory(data.category)
+        && data.primaryArea is string && data.primaryArea.size() >= 1 && data.primaryArea.size() <= 100
+        && isValidOptionalString(data, 'contactDeskLabel', 120)
+        && isValidOptionalString(data, 'licenseCodeLabel', 64)
+        && data.isSimulated is bool
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidObligation(data) {
+      return data.keys().hasAll(['id', 'code', 'category', 'titleAr', 'titleEn', 'clauseSummaryAr', 'clauseSummaryEn', 'slaHours', 'severityDefault', 'isSimulated', 'createdAt'])
+        && data.keys().hasOnly(['id', 'code', 'category', 'titleAr', 'titleEn', 'clauseSummaryAr', 'clauseSummaryEn', 'slaHours', 'severityDefault', 'isSimulated', 'createdAt'])
+        && isValidId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 64
+        && isValidCategory(data.category)
+        && data.titleAr is string && data.titleAr.size() >= 1 && data.titleAr.size() <= 200
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 200
+        && data.clauseSummaryAr is string && data.clauseSummaryAr.size() >= 1 && data.clauseSummaryAr.size() <= 800
+        && data.clauseSummaryEn is string && data.clauseSummaryEn.size() >= 1 && data.clauseSummaryEn.size() <= 800
+        && data.slaHours is number && data.slaHours > 0 && data.slaHours <= 168
+        && isValidUrgency(data.severityDefault)
+        && data.isSimulated is bool
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidEscalationPolicy(data) {
+      return data.keys().hasAll(['id', 'nameAr', 'nameEn', 'urgency', 'warnAtPercent', 'level1AfterHoursOverdue', 'level2AfterHoursOverdue', 'isSimulated', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'nameAr', 'nameEn', 'urgency', 'warnAtPercent', 'level1AfterHoursOverdue', 'level2AfterHoursOverdue', 'actionLabelEn', 'actionLabelAr', 'isSimulated', 'updatedAt'])
+        && isValidId(data.id)
+        && data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 160
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 160
+        && isValidUrgency(data.urgency)
+        && data.warnAtPercent is number && data.warnAtPercent >= 1 && data.warnAtPercent <= 100
+        && data.level1AfterHoursOverdue is number && data.level1AfterHoursOverdue >= 0 && data.level1AfterHoursOverdue <= 168
+        && data.level2AfterHoursOverdue is number && data.level2AfterHoursOverdue >= 0 && data.level2AfterHoursOverdue <= 336
+        && isValidOptionalString(data, 'actionLabelEn', 240)
+        && isValidOptionalString(data, 'actionLabelAr', 240)
+        && data.isSimulated is bool
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCase(data) {
+      return data.keys().hasAll([
+          'id', 'caseRef', 'reporterUid', 'titleAr', 'titleEn', 'description',
+          'sourceLanguage', 'intakeChannel', 'category', 'area', 'urgency', 'status',
+          'slaHours', 'slaDeadlineMs', 'escalationLevel', 'isSimulated', 'isDemoSandbox',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'caseRef', 'reporterUid', 'titleAr', 'titleEn', 'description',
+          'sourceLanguage', 'intakeChannel', 'category', 'subCategory', 'area', 'locationDetail',
+          'urgency', 'status', 'providerId', 'providerNameAr', 'providerNameEn',
+          'obligationId', 'obligationCode', 'slaHours', 'slaDeadlineMs',
+          'assignedOperatorLabel', 'aiSummaryAr', 'aiSummaryEn', 'priorityRationale',
+          'duplicateOfCaseId', 'providerResponseText', 'providerRespondedAtMs',
+          'resolutionSummary', 'resolvedAtMs', 'escalationLevel', 'escalationReason',
+          'isSimulated', 'isDemoSandbox', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.caseRef is string && data.caseRef.size() >= 4 && data.caseRef.size() <= 32 && data.caseRef.matches('^SURA-[0-9]{4}-[A-Z0-9]{4,8}$')
+        && isValidId(data.reporterUid)
+        && data.titleAr is string && data.titleAr.size() >= 1 && data.titleAr.size() <= 240
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 240
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 4000
+        && data.sourceLanguage is string && data.sourceLanguage in ['ar', 'en']
+        && isValidChannel(data.intakeChannel)
+        && isValidCategory(data.category)
+        && isValidOptionalString(data, 'subCategory', 120)
+        && data.area is string && data.area.size() >= 1 && data.area.size() <= 120
+        && isValidOptionalString(data, 'locationDetail', 240)
+        && isValidUrgency(data.urgency)
+        && isValidCaseStatus(data.status)
+        && isValidOptionalString(data, 'providerId', 128)
+        && isValidOptionalString(data, 'providerNameAr', 160)
+        && isValidOptionalString(data, 'providerNameEn', 160)
+        && isValidOptionalString(data, 'obligationId', 128)
+        && isValidOptionalString(data, 'obligationCode', 64)
+        && data.slaHours is number && data.slaHours > 0 && data.slaHours <= 168
+        && data.slaDeadlineMs is number && data.slaDeadlineMs > 0
+        && isValidOptionalString(data, 'assignedOperatorLabel', 120)
+        && isValidOptionalString(data, 'aiSummaryAr', 1200)
+        && isValidOptionalString(data, 'aiSummaryEn', 1200)
+        && isValidOptionalString(data, 'priorityRationale', 800)
+        && isValidOptionalString(data, 'duplicateOfCaseId', 128)
+        && isValidOptionalString(data, 'providerResponseText', 2500)
+        && isValidOptionalNumber(data, 'providerRespondedAtMs')
+        && isValidOptionalString(data, 'resolutionSummary', 2000)
+        && isValidOptionalNumber(data, 'resolvedAtMs')
+        && data.escalationLevel is number && data.escalationLevel >= 0 && data.escalationLevel <= 3
+        && isValidOptionalString(data, 'escalationReason', 1000)
+        && data.isSimulated is bool
+        && data.isDemoSandbox is bool
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCasePrivateContact(data) {
+      return data.keys().hasAll(['caseId', 'reporterUid', 'createdAt'])
+        && data.keys().hasOnly(['caseId', 'reporterUid', 'contactName', 'contactPhone', 'contactEmail', 'nationality', 'simulatedRef', 'createdAt'])
+        && isValidId(data.caseId)
+        && isValidId(data.reporterUid)
+        && isValidOptionalString(data, 'contactName', 120)
+        && isValidOptionalString(data, 'contactPhone', 40)
+        && isValidOptionalString(data, 'contactEmail', 200)
+        && isValidOptionalString(data, 'nationality', 80)
+        && isValidOptionalString(data, 'simulatedRef', 80)
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidCaseEvent(data) {
+      return data.keys().hasAll(['id', 'caseId', 'actorUid', 'actorRole', 'actorLabel', 'actionType', 'summaryAr', 'summaryEn', 'createdAt'])
+        && data.keys().hasOnly(['id', 'caseId', 'actorUid', 'actorRole', 'actorLabel', 'actionType', 'summaryAr', 'summaryEn', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.caseId)
+        && isValidId(data.actorUid)
+        && data.actorRole is string && data.actorRole in ['pilgrim', 'ai_assistant', 'operator', 'provider', 'system']
+        && data.actorLabel is string && data.actorLabel.size() >= 1 && data.actorLabel.size() <= 120
+        && data.actionType is string && data.actionType in [
+          'received', 'ai_analyzed', 'classified', 'assigned', 'provider_responded',
+          'evidence_added', 'verified', 'resolved', 'escalated', 'sla_flagged', 'note_added'
+        ]
+        && data.summaryAr is string && data.summaryAr.size() >= 1 && data.summaryAr.size() <= 800
+        && data.summaryEn is string && data.summaryEn.size() >= 1 && data.summaryEn.size() <= 800
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidCaseEvidence(data) {
+      return data.keys().hasAll(['id', 'caseId', 'uploadedByUid', 'uploadedByRole', 'fileName', 'mimeType', 'sizeBytes', 'createdAt'])
+        && data.keys().hasOnly(['id', 'caseId', 'uploadedByUid', 'uploadedByRole', 'fileName', 'mimeType', 'sizeBytes', 'sha256Short', 'caption', 'sampleAssetPath', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.caseId)
+        && isValidId(data.uploadedByUid)
+        && data.uploadedByRole is string && data.uploadedByRole in ['pilgrim', 'provider', 'operator']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 52428800
+        && isValidOptionalString(data, 'sha256Short', 64)
+        && isValidOptionalString(data, 'caption', 400)
+        && isValidOptionalString(data, 'sampleAssetPath', 240)
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidSentinel(data) {
+      return data.keys().hasAll(['id', 'seededByUid', 'seededAt'])
+        && data.keys().hasOnly(['id', 'seededByUid', 'seededAt'])
+        && isValidId(data.id)
+        && isValidId(data.seededByUid)
+        && data.seededAt is string && data.seededAt.size() <= 64;
+    }
+
+    function hasCaseAccess(caseId) {
+      let c = get(/databases/$(database)/documents/cases/$(caseId));
+      return isAdmin() || (isSignedIn() && c.data.reporterUid == request.auth.uid);
+    }
+
+    // ------------------------------------------------------------------
+    // Users & Isolated Private Info
+    // ------------------------------------------------------------------
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(uid) && isOwner(uid)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid;
+      allow update: if isVerified() && isValidId(uid) && (isOwner(uid) || isAdmin())
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'workspaceRole', 'assignedProviderId', 'preferredLang', 'updatedAt']);
+      allow delete: if false;
+
+      match /private/{infoDoc} {
+        allow get: if isSignedIn() && isValidId(uid) && isValidId(infoDoc) && (isOwner(uid) || isAdmin());
+        allow list: if false;
+        allow create: if isVerified() && isValidId(uid) && isValidId(infoDoc) && isOwner(uid)
+          && infoDoc == 'info'
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == request.auth.uid;
+        allow update: if isVerified() && isValidId(uid) && isValidId(infoDoc) && isOwner(uid)
+          && infoDoc == 'info'
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == existing().uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Admins (read-only allowlist)
+    // ------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Reference Catalogs (Configured / Simulated Sample Data)
+    // ------------------------------------------------------------------
+    match /providers/{providerId} {
+      allow get: if isSignedIn() && isValidId(providerId) && existing().active == true;
+      allow list: if isSignedIn() && existing().active == true;
+      allow create, update: if isAdmin() && isValidId(providerId) && isValidProvider(incoming()) && incoming().id == providerId;
+      allow delete: if isAdmin() && isValidId(providerId);
+    }
+
+    match /obligations/{obligationId} {
+      allow get: if isSignedIn() && isValidId(obligationId) && existing().isSimulated == true;
+      allow list: if isSignedIn() && existing().isSimulated == true;
+      allow create, update: if isAdmin() && isValidId(obligationId) && isValidObligation(incoming()) && incoming().id == obligationId;
+      allow delete: if isAdmin() && isValidId(obligationId);
+    }
+
+    match /escalationPolicies/{policyId} {
+      allow get: if isSignedIn() && isValidId(policyId) && existing().isSimulated == true;
+      allow list: if isSignedIn() && existing().isSimulated == true;
+      allow create, update: if isAdmin() && isValidId(policyId) && isValidEscalationPolicy(incoming()) && incoming().id == policyId;
+      allow delete: if isAdmin() && isValidId(policyId);
+    }
+
+    // ------------------------------------------------------------------
+    // Operational Cases (Core Shared Data Model)
+    // ------------------------------------------------------------------
+    match /cases/{caseId} {
+      allow get: if isSignedIn() && isValidId(caseId)
+        && (isAdmin() || existing().reporterUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (isAdmin() || existing().reporterUid == request.auth.uid);
+
+      allow create: if isVerified() && isValidId(caseId)
+        && isValidCase(incoming())
+        && incoming().id == caseId
+        && incoming().reporterUid == request.auth.uid;
+
+      allow update: if isVerified() && isValidId(caseId)
+        && isValidCase(incoming())
+        && incoming().id == existing().id
+        && incoming().caseRef == existing().caseRef
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() || (
+            existing().status != 'resolved' &&
+            existing().reporterUid == request.auth.uid &&
+            existing().isDemoSandbox == true && (
+              // Demo action: Provider response
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'providerResponseText', 'providerRespondedAtMs', 'updatedAt']) ||
+              // Demo action: Verification / resolution
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionSummary', 'resolvedAtMs', 'updatedAt']) ||
+              // Demo action: Escalation
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'escalationLevel', 'escalationReason', 'updatedAt']) ||
+              // Demo action: Reassign provider
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'providerId', 'providerNameAr', 'providerNameEn', 'updatedAt']) ||
+              // Demo action: Simulate SLA breach
+              incoming().diff(existing()).affectedKeys().hasOnly(['slaDeadlineMs', 'updatedAt'])
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(caseId);
+
+      // Isolated pilgrim contact PII
+      match /private/{contactDoc} {
+        allow get: if isSignedIn() && isValidId(caseId) && isValidId(contactDoc)
+          && contactDoc == 'contact'
+          && (isAdmin() || existing().reporterUid == request.auth.uid);
+        allow list: if false;
+        allow create: if isVerified() && isValidId(caseId) && isValidId(contactDoc)
+          && contactDoc == 'contact'
+          && isValidCasePrivateContact(incoming())
+          && incoming().caseId == caseId
+          && incoming().reporterUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Append-only audit history events
+      match /events/{eventId} {
+        allow get: if isSignedIn() && isValidId(caseId) && isValidId(eventId) && hasCaseAccess(caseId);
+        allow list: if isSignedIn() && hasCaseAccess(caseId);
+        allow create: if isVerified() && isValidId(caseId) && isValidId(eventId)
+          && isValidCaseEvent(incoming())
+          && incoming().id == eventId
+          && incoming().caseId == caseId
+          && incoming().actorUid == request.auth.uid
+          && (isAdmin() || getAfter(/databases/$(database)/documents/cases/$(caseId)).data.reporterUid == request.auth.uid);
+        allow update, delete: if false;
+      }
+
+      // Evidence metadata (no base64 blobs)
+      match /evidence/{evidenceId} {
+        allow get: if isSignedIn() && isValidId(caseId) && isValidId(evidenceId) && hasCaseAccess(caseId);
+        allow list: if isSignedIn() && hasCaseAccess(caseId);
+        allow create: if isVerified() && isValidId(caseId) && isValidId(evidenceId)
+          && isValidCaseEvidence(incoming())
+          && incoming().id == evidenceId
+          && incoming().caseId == caseId
+          && incoming().uploadedByUid == request.auth.uid
+          && (isAdmin() || getAfter(/databases/$(database)/documents/cases/$(caseId)).data.reporterUid == request.auth.uid);
+        allow update, delete: if isAdmin() && isValidId(caseId) && isValidId(evidenceId);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Sentinel Metadata
+    // ------------------------------------------------------------------
+    match /meta/{docId} {
+      allow get: if isAdmin() && isValidId(docId);
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidId(docId) && isValidSentinel(incoming()) && incoming().id == docId;
+      allow delete: if false;
+    }
+  }
+}

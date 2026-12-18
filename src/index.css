@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy-950: #071426;
+  --color-navy-900: #0b1f3a;
+  --color-navy-800: #132b4c;
+  --color-navy-700: #1e3a5f;
+  --color-navy-100: #e8edf4;
+  --color-navy-50: #f2f5f9;
+
+  --color-ivory-50: #fcfbf9;
+  --color-ivory-100: #f7f5f0;
+  --color-ivory-200: #ede9e0;
+  --color-ivory-300: #e0dad0;
+
+  --color-teal-700: #0f766e;
+  --color-teal-800: #115e59;
+  --color-teal-600: #0d9488;
+  --color-teal-50: #f0fdfa;
+
+  --color-sand-600: #8c7a5b;
+  --color-sand-500: #a69271;
+
+  --font-sans: "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-arabic: "IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #f7f5f0;
+    color: #0b1f3a;
+    scroll-behavior: smooth;
+  }
+
+  html[dir="rtl"] {
+    font-family: var(--font-arabic);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #0f766e;
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.sura-geometric-grid {
+  background-image:
+    linear-gradient(to right, rgba(11, 31, 58, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(11, 31, 58, 0.035) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.sura-navy-pattern {
+  background-color: #0b1f3a;
+  background-image:
+    radial-gradient(circle at 18% 22%, rgba(15, 118, 110, 0.18) 0%, transparent 45%),
+    radial-gradient(circle at 82% 78%, rgba(166, 146, 113, 0.12) 0%, transparent 42%);
+}
