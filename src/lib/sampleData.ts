@@ -467,3 +467,58 @@ export function buildSeedCases(reporterUid: string): OperationalCase[] {
     },
   ];
 }
+
+export interface ProviderRiskRow {
+  providerKey: string;
+  providerNameEn: string;
+  providerNameAr: string;
+  area: string;
+  totalReports: number;
+  weightedScore: number;
+  overdueCount: number;
+  escalatedCount: number;
+}
+
+const RISK_STATUS_WEIGHTS: Record<OperationalCase['status'], number> = {
+  escalated: 1,
+  verification: 0.75,
+  assigned: 0.5,
+  classified: 0.5,
+  received: 0.5,
+  ai_analyzed: 0.5,
+  provider_response: 0.5,
+  resolved: 0.25,
+};
+
+export function computeProviderRiskIndex(cases: OperationalCase[]): ProviderRiskRow[] {
+  const now = Date.now();
+  const map = new Map<string, ProviderRiskRow>();
+
+  for (const c of cases) {
+    const key = c.providerId || c.providerNameEn || 'unassigned';
+    const existing = map.get(key) || {
+      providerKey: key,
+      providerNameEn: c.providerNameEn || 'Unassigned Provider',
+      providerNameAr: c.providerNameAr || 'مزود غير مسند',
+      area: c.area,
+      totalReports: 0,
+      weightedScore: 0,
+      overdueCount: 0,
+      escalatedCount: 0,
+    };
+
+    const weight = RISK_STATUS_WEIGHTS[c.status] ?? 0.5;
+    existing.totalReports += 1;
+    existing.weightedScore = Number((existing.weightedScore + weight).toFixed(2));
+    if (c.status !== 'resolved' && c.slaDeadlineMs < now) {
+      existing.overdueCount += 1;
+    }
+    if (c.status === 'escalated') {
+      existing.escalatedCount += 1;
+    }
+
+    map.set(key, existing);
+  }
+
+  return Array.from(map.values()).sort((a, b) => b.weightedScore - a.weightedScore);
+}

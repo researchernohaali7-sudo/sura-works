@@ -27,7 +27,7 @@ import {
   STATUS_LABELS,
   URGENCY_LABELS,
 } from '@/src/lib/i18n';
-import { PROPOSED_INTEGRATIONS } from '@/src/lib/sampleData';
+import { computeProviderRiskIndex, PROPOSED_INTEGRATIONS } from '@/src/lib/sampleData';
 import { saveEscalationPolicyLocal } from '@/src/lib/caseService';
 import type {
   CaseCategory,
@@ -158,6 +158,12 @@ export function OperationsPortal({
       };
     });
   }, [cases, providers]);
+
+  const providerRisk = useMemo(() => computeProviderRiskIndex(cases), [cases]);
+  const maxRiskScore = useMemo(
+    () => Math.max(1, ...providerRisk.map((row) => row.weightedScore)),
+    [providerRisk],
+  );
 
   const filteredQueue = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -420,6 +426,67 @@ export function OperationsPortal({
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Weighted Provider Risk Index */}
+          <div className="bg-white border border-[#E0DAD0] rounded-lg p-5 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-[#EFECE4]">
+              <div>
+                <h2 className="text-sm font-semibold text-[#0B1F3A]">
+                  {isRtl ? 'مؤشر مخاطر مزودي الخدمة المرجّح' : 'Weighted Provider Risk Index'}
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5 font-mono tabular-nums">
+                  {isRtl
+                    ? 'مصعّد ×1 · قيد التحقق ×0.75 · نشط ×0.5 · مغلق ×0.25'
+                    : 'escalated ×1 · under review ×0.75 · active ×0.5 · resolved ×0.25'}
+                </p>
+              </div>
+              <span className="text-[11px] text-[#8C7A5B]">
+                {isRtl ? 'أوزان تشغيلية محاكاة' : 'Simulated operational weights'}
+              </span>
+            </div>
+
+            {providerRisk.length === 0 ? (
+              <p className="text-xs text-[#64748B] py-4 text-center">{t.emptyQueue}</p>
+            ) : (
+              <div className="space-y-3">
+                {providerRisk.map((row) => {
+                  const pct = Math.min(100, Math.round((row.weightedScore / maxRiskScore) * 100));
+                  const barColor =
+                    row.escalatedCount > 0 || row.overdueCount > 0
+                      ? 'bg-[#B91C1C]'
+                      : row.weightedScore >= 1.25
+                        ? 'bg-[#B45309]'
+                        : 'bg-[#0F766E]';
+                  return (
+                    <div key={row.providerKey} className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-medium text-[#0B1F3A]">
+                            {isRtl ? row.providerNameAr : row.providerNameEn}
+                          </span>
+                          <span className="text-[#64748B]"> · {row.area}</span>
+                        </div>
+                        <div className="flex items-center gap-3 font-mono tabular-nums shrink-0">
+                          <span className="text-[#64748B]">
+                            {row.totalReports} {isRtl ? 'بلاغ' : 'reports'}
+                          </span>
+                          {row.overdueCount > 0 && (
+                            <span className="text-[#B91C1C] font-medium">
+                              {row.overdueCount} {isRtl ? 'متأخر' : 'overdue'}
+                            </span>
+                          )}
+                          <span className="font-semibold text-[#0B1F3A]">{row.weightedScore.toFixed(2)}</span>
+                        </div>
+                      </div>
+                      <div className="h-2 w-full rounded-sm bg-[#EFECE4] overflow-hidden">
+                        <div className={`h-full rounded-sm transition-all ${barColor}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Provider Performance Summary Table */}

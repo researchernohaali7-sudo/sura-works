@@ -21,6 +21,7 @@ import {
   URGENCY_LABELS,
 } from '@/src/lib/i18n';
 import {
+  confirmGuestResolution,
   escalateCase,
   fetchCaseDetails,
   flagCaseOverdue,
@@ -177,6 +178,27 @@ export function CaseDrawer({
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Unable to update SLA timer.', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleGuestConfirm(confirmed: boolean) {
+    if (!caseItem) return;
+    setSubmitting(true);
+    try {
+      await confirmGuestResolution(caseItem, confirmed);
+      onToast(
+        confirmed
+          ? isRtl
+            ? 'تم تأكيد وصول الحل وإغلاق البلاغ.'
+            : 'Guest resolution confirmed and case closed.'
+          : isRtl
+            ? 'تم تصعيد البلاغ للمشرف لعدم وصول الحل.'
+            : 'Resolution rejected; case escalated to supervisor.',
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to record guest confirmation.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -415,6 +437,40 @@ export function CaseDrawer({
               <p className="text-xs text-[#64748B]">{t.noProviderRespYet}</p>
             )}
           </section>
+
+          {/* Guest Resolution Confirmation Bar */}
+          {(caseItem.status === 'verification' || caseItem.status === 'provider_response') && (
+            <section className="bg-[#FCFBF9] border border-[#D8D1C5] rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-[#0B1F3A]">
+                  {isRtl ? 'تأكيد استلام الحل من ضيف الرحمن' : 'Guest Resolution Confirmation'}
+                </p>
+                <p className="text-xs text-[#64748B]">
+                  {isRtl
+                    ? 'هل تم حل البلاغ فعلياً؟ تأكيد الضيف يغلق الحالة أو يصعّدها تلقائياً.'
+                    : 'Confirm whether the issue was resolved to close the case or escalate it.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleGuestConfirm(true)}
+                  className="px-3.5 py-2 text-xs font-medium rounded-md bg-[#166534] text-white hover:bg-[#14532D] disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  {isRtl ? 'نعم، تأكيد الإغلاق' : 'Confirm Resolved'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleGuestConfirm(false)}
+                  className="px-3.5 py-2 text-xs font-medium rounded-md border border-[#FCA5A5] bg-white text-[#B91C1C] hover:bg-[#FEF2F2] disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  {isRtl ? 'لا، تصعيد للمشرف' : 'Not Resolved — Escalate'}
+                </button>
+              </div>
+            </section>
+          )}
 
           {/* Resolution Summary if resolved */}
           {isResolved && caseItem.resolutionSummary && (

@@ -608,6 +608,65 @@ export async function flagCaseOverdue(caseItem: OperationalCase): Promise<void> 
   }
 }
 
+export async function confirmGuestResolution(
+  caseItem: OperationalCase,
+  confirmed: boolean,
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Authentication required');
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const batch = writeBatch(db);
+
+  if (confirmed) {
+    batch.update(doc(db, 'cases', caseItem.id), {
+      status: 'resolved',
+      resolutionSummary: 'Guest confirmed resolution received and case closed.',
+      resolvedAtMs: nowMs,
+      updatedAt: nowIso,
+    });
+    const evId = generateDocId('ev_gok');
+    batch.set(doc(db, 'cases', caseItem.id, 'events', evId), {
+      id: evId,
+      caseId: caseItem.id,
+      actorUid: user.uid,
+      actorRole: 'pilgrim',
+      actorLabel: (user.displayName || 'Guest of Allah').slice(0, 120),
+      actionType: 'resolved',
+      summaryAr: 'أكّد ضيف الرحمن وصول الحل وأُغلق البلاغ نهائياً.',
+      summaryEn: 'Pilgrim confirmed resolution received; case closed.',
+      createdAt: nowIso,
+    } satisfies CaseEvent);
+  } else {
+    const nextLevel = Math.min((caseItem.escalationLevel || 0) + 1, 3);
+    batch.update(doc(db, 'cases', caseItem.id), {
+      status: 'escalated',
+      escalationLevel: nextLevel,
+      escalationReason: 'Pilgrim reported the issue was not resolved.',
+      updatedAt: nowIso,
+    });
+    const evId = generateDocId('ev_gno');
+    batch.set(doc(db, 'cases', caseItem.id, 'events', evId), {
+      id: evId,
+      caseId: caseItem.id,
+      actorUid: user.uid,
+      actorRole: 'pilgrim',
+      actorLabel: (user.displayName || 'Guest of Allah').slice(0, 120),
+      actionType: 'escalated',
+      summaryAr: 'أفاد ضيف الرحمن بعدم وصول الحل، وتم تصعيد البلاغ تلقائياً للمشرف.',
+      summaryEn: 'Pilgrim reported resolution was not received; escalated to Supervisor.',
+      createdAt: nowIso,
+    } satisfies CaseEvent);
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `cases/${caseItem.id}`);
+  }
+}
+
 export async function fetchCaseDetails(caseId: string): Promise<{
   events: CaseEvent[];
   evidence: CaseEvidence[];

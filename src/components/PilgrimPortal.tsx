@@ -24,7 +24,12 @@ import {
   SAMPLE_HOTEL_COMPLAINT_AR,
   SAMPLE_HOTEL_EVIDENCE_IMAGE,
 } from '@/src/lib/sampleData';
-import { createCaseFromAnalysis, sha256Short } from '@/src/lib/caseService';
+import { confirmGuestResolution, createCaseFromAnalysis, sha256Short } from '@/src/lib/caseService';
+import {
+  PACKAGE_CLAUSES_META,
+  PILGRIM_LANG_PACKS,
+  type PilgrimLangCode,
+} from '@/src/lib/pilgrimLanguages';
 import type {
   AiAnalysisResult,
   IntakeChannel,
@@ -57,6 +62,10 @@ export function PilgrimPortal({
 }: PilgrimPortalProps) {
   const t = getText(lang);
   const isRtl = lang === 'ar';
+
+  const [pilgrimLang, setPilgrimLang] = useState<PilgrimLangCode>(lang === 'ar' ? 'ar' : 'en');
+  const pack = PILGRIM_LANG_PACKS[pilgrimLang];
+  const [confirmingCaseId, setConfirmingCaseId] = useState<string | null>(null);
 
   const [description, setDescription] = useState('');
   const [channel, setChannel] = useState<IntakeChannel>('web_text');
@@ -300,6 +309,26 @@ export function PilgrimPortal({
     }
   }
 
+  async function handleGuestConfirm(caseItem: OperationalCase, confirmed: boolean) {
+    setConfirmingCaseId(caseItem.id);
+    try {
+      await confirmGuestResolution(caseItem, confirmed);
+      onToast(
+        confirmed
+          ? isRtl
+            ? 'تم تأكيد وصول الحل وإغلاق البلاغ بنجاح.'
+            : 'Resolution confirmed and case closed.'
+          : isRtl
+            ? 'تم تصعيد البلاغ تلقائياً للمشرف للمراجعة.'
+            : 'Case escalated to supervisor for follow-up.',
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to update confirmation status.', 'error');
+    } finally {
+      setConfirmingCaseId(null);
+    }
+  }
+
   const matchedProvider = analysis
     ? providers.find((p) => p.id === analysis.suggestedProviderId)
     : undefined;
@@ -366,6 +395,58 @@ export function PilgrimPortal({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Complaint Intake Form */}
         <div className="lg:col-span-7 bg-white border border-[#E0DAD0] rounded-lg p-6 space-y-5">
+          {/* 5-Language Reporting Selector */}
+          <div className="pb-4 border-b border-[#EFECE4] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div dir={pack.dir} className="space-y-0.5">
+                <p className="text-xs font-medium text-[#0F766E]">{pack.hi}</p>
+                <h2 className="text-base font-semibold text-[#0B1F3A]">{pack.reportTitle}</h2>
+                <p className="text-xs text-[#64748B]">{pack.reportSub}</p>
+              </div>
+              <div
+                className="flex flex-wrap items-center gap-1 p-1 bg-[#F2EFE8] rounded-md"
+                role="tablist"
+                aria-label="Pilgrim reporting language"
+              >
+                {(Object.keys(PILGRIM_LANG_PACKS) as PilgrimLangCode[]).map((code) => {
+                  const active = pilgrimLang === code;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setPilgrimLang(code)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-white text-[#0B1F3A] shadow-xs'
+                          : 'text-[#475569] hover:text-[#0B1F3A]'
+                      }`}
+                    >
+                      {PILGRIM_LANG_PACKS[code].nativeLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2" dir={pack.dir}>
+              {pack.examples.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  onClick={() => {
+                    setDescription(example);
+                    if (analysis) setAnalysis(null);
+                  }}
+                  className="text-xs px-2.5 py-1.5 rounded-md border border-[#E0DAD0] bg-[#FCFBF9] text-[#334155] hover:border-[#0F766E] hover:text-[#0B1F3A] transition-colors text-start"
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label htmlFor="sura-report-text" className="text-sm font-semibold text-[#0B1F3A]">
               {t.reportLabel}
@@ -398,7 +479,7 @@ export function PilgrimPortal({
           <textarea
             id="sura-report-text"
             rows={5}
-            dir="auto"
+            dir={pack.dir}
             value={description}
             onChange={(e) => {
               setDescription(e.target.value);
@@ -647,6 +728,38 @@ export function PilgrimPortal({
         </div>
       </section>
 
+      {/* Localized Umrah 7-Night Package Terms Reference (Simulated) */}
+      <section className="bg-white border border-[#E0DAD0] rounded-lg p-6 space-y-4" dir={pack.dir}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-[#EFECE4]">
+          <h2 className="text-sm font-semibold text-[#0B1F3A]">{pack.pkgTitle}</h2>
+          <span className="text-[11px] text-[#8C7A5B]">
+            {isRtl ? 'بنود مرجعية للمحاكاة فقط' : 'Simulated reference clauses only'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          {PACKAGE_CLAUSES_META.map((item) => (
+            <div
+              key={item.id}
+              className="p-4 rounded-md border border-[#E5E0D6] bg-[#FCFBF9] flex flex-col justify-between gap-3"
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono font-semibold text-[#0F766E]">{item.id}</span>
+                  <span className="text-[#64748B]">{CATEGORY_LABELS[item.category][lang]}</span>
+                </div>
+                <p className="text-xs text-[#1E293B] leading-relaxed">{pack.clauses[item.id]}</p>
+              </div>
+              <div className="pt-2 border-t border-[#EFECE4] text-[11px] text-[#64748B] space-y-0.5">
+                <p className="font-medium text-[#0B1F3A]">
+                  {isRtl ? item.providerAr : item.providerEn}
+                </p>
+                <p>{item.area}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
       {/* Pilgrim Live Tracker */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -671,52 +784,83 @@ export function PilgrimPortal({
           <div className="bg-white border border-[#E0DAD0] rounded-lg divide-y divide-[#EFECE4]">
             {filteredCases.map((c) => {
               const sla = formatTimeRemaining(c.slaDeadlineMs, lang);
+              const needsGuestConfirm =
+                c.status === 'verification' || c.status === 'provider_response';
+              const isBusy = confirmingCaseId === c.id;
               return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => onOpenCase(c)}
-                  className="w-full text-start px-5 py-4 hover:bg-[#FAF8F4] transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
-                      <span className="font-mono font-medium text-[#0B1F3A] tabular-nums">{c.caseRef}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{CATEGORY_LABELS[c.category][lang]}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{c.area}</span>
+                <div key={c.id} className="hover:bg-[#FAF8F4] transition-colors">
+                  <button
+                    type="button"
+                    onClick={() => onOpenCase(c)}
+                    className="w-full text-start px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B]">
+                        <span className="font-mono font-medium text-[#0B1F3A] tabular-nums">{c.caseRef}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{CATEGORY_LABELS[c.category][lang]}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{c.area}</span>
+                      </div>
+                      <p className="text-sm font-medium text-[#0B1F3A] truncate" dir="auto">
+                        {isRtl ? c.titleAr : c.titleEn}
+                      </p>
                     </div>
-                    <p className="text-sm font-medium text-[#0B1F3A] truncate" dir="auto">
-                      {isRtl ? c.titleAr : c.titleEn}
-                    </p>
-                  </div>
 
-                  <div className="flex items-center gap-4 text-xs shrink-0">
-                    <span
-                      className={`font-medium ${
-                        c.status === 'resolved'
-                          ? 'text-[#166534]'
-                          : c.status === 'escalated'
-                            ? 'text-[#B91C1C]'
-                            : 'text-[#0F766E]'
-                      }`}
+                    <div className="flex items-center gap-4 text-xs shrink-0">
+                      <span
+                        className={`font-medium ${
+                          c.status === 'resolved'
+                            ? 'text-[#166534]'
+                            : c.status === 'escalated'
+                              ? 'text-[#B91C1C]'
+                              : 'text-[#0F766E]'
+                        }`}
+                      >
+                        {STATUS_LABELS[c.status][lang]}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 font-mono tabular-nums ${
+                          c.status === 'resolved'
+                            ? 'text-[#64748B]'
+                            : sla.isOverdue
+                              ? 'text-[#B91C1C]'
+                              : 'text-[#475569]'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        {c.status === 'resolved' ? (isRtl ? 'مغلق' : 'Closed') : sla.label}
+                      </span>
+                    </div>
+                  </button>
+
+                  {needsGuestConfirm && (
+                    <div
+                      dir={pack.dir}
+                      className="px-5 pb-4 pt-1 flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-[#E5E0D6] bg-[#FCFBF9]"
                     >
-                      {STATUS_LABELS[c.status][lang]}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 font-mono tabular-nums ${
-                        c.status === 'resolved'
-                          ? 'text-[#64748B]'
-                          : sla.isOverdue
-                            ? 'text-[#B91C1C]'
-                            : 'text-[#475569]'
-                      }`}
-                    >
-                      <Clock className="w-3.5 h-3.5" />
-                      {c.status === 'resolved' ? 'Closed' : sla.label}
-                    </span>
-                  </div>
-                </button>
+                      <span className="text-xs font-medium text-[#0B1F3A]">{pack.gotResolved}</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleGuestConfirm(c, true)}
+                          className="px-3 py-1.5 text-xs font-medium rounded-md bg-[#166534] text-white hover:bg-[#14532D] disabled:opacity-50 transition-colors whitespace-nowrap"
+                        >
+                          {pack.yesLabel}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleGuestConfirm(c, false)}
+                          className="px-3 py-1.5 text-xs font-medium rounded-md border border-[#FCA5A5] bg-white text-[#B91C1C] hover:bg-[#FEF2F2] disabled:opacity-50 transition-colors whitespace-nowrap"
+                        >
+                          {pack.noLabel}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>

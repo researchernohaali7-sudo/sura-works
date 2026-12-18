@@ -1,0 +1,17 @@
+سُرى — طريقة الرفع
+
+الطريقة السريعة (زي قبل):
+  اسحبي المجلد كامل في Netlify (Deploy manually). المفتاح في config.js.
+
+الطريقة الآمنة (المفتاح مخفي):
+  1) ارفعي الملفات على repo في GitHub (index.html و config.js و firebase-config.js و netlify.toml ومجلد netlify).
+  2) في Netlify: Add new site > Import an existing project > GitHub > اختاري الـrepo > Deploy.
+  3) Site configuration > Environment variables > Add: الاسم GEMINI_API_KEY والقيمة مفتاحك.
+  4) في config.js: امسحي المفتاح (خليه "") وغيّري USE_PROXY إلى true، وارفعي التعديل على GitHub.
+  5) Deploys > Trigger deploy.
+
+قواعد Firebase:
+  Firestore Database > Rules > الصقي محتوى firestore.rules > Publish.
+
+الحسابات (كلمة المرور لأي حساب: demo1234):
+  ضيف الرحمن 1 و 2، فندق نُزل المروة، مطابخ الضيافة، شركة ركب للنقل، الجهة الرقابية.

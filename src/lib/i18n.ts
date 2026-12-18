@@ -50,10 +50,10 @@ export const CHANNEL_LABELS: Record<IntakeChannel, { en: string; ar: string }> =
 export const MULTILINGUAL_ROADMAP = [
   { code: 'ar', label: 'العربية', active: true },
   { code: 'en', label: 'English', active: true },
-  { code: 'ur', label: 'اردو', active: false },
-  { code: 'id', label: 'Bahasa', active: false },
+  { code: 'ur', label: 'اردو', active: true },
+  { code: 'id', label: 'Bahasa', active: true },
+  { code: 'tr', label: 'Türkçe', active: true },
   { code: 'fr', label: 'Français', active: false },
-  { code: 'tr', label: 'Türkçe', active: false },
 ];
 
 export const UI_TEXT = {
