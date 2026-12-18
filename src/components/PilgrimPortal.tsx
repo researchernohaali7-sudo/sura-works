@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -41,6 +41,7 @@ import type {
 
 interface PilgrimPortalProps {
   lang: Language;
+  preferredPilgrimLang?: PilgrimLangCode;
   cases: OperationalCase[];
   providers: ServiceProvider[];
   obligations: ServiceObligation[];
@@ -52,6 +53,7 @@ interface PilgrimPortalProps {
 
 export function PilgrimPortal({
   lang,
+  preferredPilgrimLang,
   cases,
   providers,
   obligations,
@@ -63,7 +65,14 @@ export function PilgrimPortal({
   const t = getText(lang);
   const isRtl = lang === 'ar';
 
-  const [pilgrimLang, setPilgrimLang] = useState<PilgrimLangCode>(lang === 'ar' ? 'ar' : 'en');
+  const [pilgrimLang, setPilgrimLang] = useState<PilgrimLangCode>(
+    preferredPilgrimLang || (lang === 'ar' ? 'ar' : 'en'),
+  );
+  useEffect(() => {
+    if (preferredPilgrimLang) {
+      setPilgrimLang(preferredPilgrimLang);
+    }
+  }, [preferredPilgrimLang]);
   const pack = PILGRIM_LANG_PACKS[pilgrimLang];
   const [confirmingCaseId, setConfirmingCaseId] = useState<string | null>(null);
 

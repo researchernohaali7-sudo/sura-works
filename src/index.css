@@ -38,6 +38,22 @@
     font-family: var(--font-arabic);
   }
 
+  html[data-font-scale="sm"] {
+    font-size: 14.5px;
+  }
+
+  html[data-font-scale="md"] {
+    font-size: 16px;
+  }
+
+  html[data-font-scale="lg"] {
+    font-size: 18px;
+  }
+
+  html[data-font-scale="xl"] {
+    font-size: 20px;
+  }
+
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }

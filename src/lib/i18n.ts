@@ -53,7 +53,7 @@ export const MULTILINGUAL_ROADMAP = [
   { code: 'ur', label: 'اردو', active: true },
   { code: 'id', label: 'Bahasa', active: true },
   { code: 'tr', label: 'Türkçe', active: true },
-  { code: 'fr', label: 'Français', active: false },
+  { code: 'fr', label: 'Français', active: true },
 ];
 
 export const UI_TEXT = {

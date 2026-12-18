@@ -13,6 +13,8 @@ export const SAMPLE_HOTEL_EVIDENCE_IMAGE =
   '/src/assets/images/evidence_hotel_ac_1797609352853.jpg';
 export const HERO_ARCHITECTURE_IMAGE =
   '/src/assets/images/hero_makkah_architecture_1797609353763.jpg';
+export const HARAM_DAWN_HERO_IMAGE =
+  '/src/assets/images/sura_haram_dawn_1797620953040.jpg';
 export const AVATAR_SUPERVISOR_IMAGE =
   '/src/assets/images/avatar_supervisor_1797609352960.jpg';
 export const AVATAR_PROVIDER_IMAGE =

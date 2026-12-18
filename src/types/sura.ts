@@ -211,7 +211,7 @@ export interface ProposedIntegration {
   statusAr: string;
 }
 
-export type AppSection = 'core' | 'model1' | 'model2' | 'comparison';
+export type AppSection = 'home' | 'core' | 'model1' | 'model2' | 'comparison';
 
 export type IdentityRole = 'pilgrim' | 'operator' | 'provider_rep' | 'supervisor' | 'admin';
 

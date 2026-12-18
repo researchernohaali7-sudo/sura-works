@@ -1,4 +1,4 @@
-export type PilgrimLangCode = 'ar' | 'en' | 'id' | 'ur' | 'tr';
+export type PilgrimLangCode = 'ar' | 'en' | 'id' | 'ur' | 'tr' | 'fr';
 
 export interface PilgrimLangPack {
   code: PilgrimLangCode;
@@ -136,6 +136,30 @@ export const PILGRIM_LANG_PACKS: Record<PilgrimLangCode, PilgrimLangPack> = {
     gotResolved: 'Sorun çözüldü mü?',
     yesLabel: 'Evet, onaylıyorum',
     noLabel: 'Hayır, yükselt',
+  },
+  fr: {
+    code: 'fr',
+    nativeLabel: 'Français',
+    dir: 'ltr',
+    speechLocale: 'fr-FR',
+    hi: 'Bienvenue, Invité d’Allah',
+    reportTitle: 'Signaler un problème',
+    reportSub: 'Décrivez le problème par voix ou par texte. Vous pouvez joindre une photo.',
+    pkgTitle: 'Conditions de votre forfait (Exemple — Omra 7 nuits)',
+    examples: [
+      'La navette n’est pas venue depuis 2 heures',
+      'Le dîner n’est pas arrivé et il est déjà 23h',
+      'Il y a 7 personnes dans notre chambre et la clim est en panne',
+    ],
+    clauses: {
+      'س-01': 'Chambre quadruple pour 4 personnes maximum, climatisée, avec salle de bain privée.',
+      'ع-02': 'Trois repas par jour selon le calendrier approuvé : petit-déjeuner 6–9, déjeuner 12–15, dîner 19–22.',
+      'ن-03': 'Navette climatisée vers le Haram toutes les 30 minutes de 4h à minuit.',
+      'ن-04': 'Transfert entre La Mecque et Médine en bus climatisé à l’heure, avec assistance aux personnes âgées.',
+    },
+    gotResolved: 'Le problème a-t-il été résolu ?',
+    yesLabel: 'Oui, confirmer',
+    noLabel: 'Non, escalader',
   },
 };
 
