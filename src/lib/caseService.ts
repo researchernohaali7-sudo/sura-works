@@ -1,17 +1,14 @@
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '@/src/lib/firebase';
+/**
+ * Demo-mode case service backed by browser localStorage with reactive pub/sub.
+ *
+ * Allows full end-to-end testing across Pilgrim, Operator, Provider, Supervisor,
+ * and Administrator interfaces using internal Demo PIN Login—with NO Google Sign-In
+ * or external authentication required.
+ *
+ * Note: Production Firestore security rules remain hardened and untouched in
+ * `firestore.rules` for future production deployment.
+ */
+import { loadStoredDemoSession } from '@/src/lib/demoAuth';
 import {
   buildSeedCases,
   SAMPLE_HOTEL_EVIDENCE_IMAGE,
@@ -35,10 +32,127 @@ import type {
   WorkspaceRole,
 } from '@/src/types/sura';
 
-export const ADMIN_BOOTSTRAP_EMAIL = 'researchernohaali7@gmail.com';
+export const ADMIN_BOOTSTRAP_EMAIL = '';
+
+const CASES_KEY = 'sura_demo_cases_v1';
+const EVENTS_KEY = 'sura_demo_events_v1';
+const EVIDENCE_KEY = 'sura_demo_evidence_v1';
+const POLICIES_KEY = 'sura_demo_policies_v1';
+
+type CasesListener = (cases: OperationalCase[]) => void;
+const listeners = new Set<CasesListener>();
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+}
+
+function getCurrentActor(): { uid: string; label: string; role: string } {
+  const session = loadStoredDemoSession();
+  if (session) {
+    return {
+      uid: session.accountId,
+      label: session.displayNameEn,
+      role: session.role,
+    };
+  }
+  return {
+    uid: 'acct_pilgrim',
+    label: 'Demo User',
+    role: 'pilgrim',
+  };
+}
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore quota errors in restricted frames
+  }
+}
+
+function readCasesInternal(): OperationalCase[] {
+  let list = readJson<OperationalCase[]>(CASES_KEY, []);
+  if (list.length === 0) {
+    const seeded = buildSeedCases('acct_pilgrim');
+    list = seeded;
+    writeJson(CASES_KEY, seeded);
+    const eventsMap = readJson<Record<string, CaseEvent[]>>(EVENTS_KEY, {});
+    for (const c of seeded) {
+      eventsMap[c.id] = [
+        {
+          id: sanitizeId(`ev_init_${c.id}`),
+          caseId: c.id,
+          actorUid: 'system',
+          actorRole: 'system',
+          actorLabel: 'SURA Sample Seed',
+          actionType: 'received',
+          summaryAr: `تم تحميل الحالة التجريبية ${c.caseRef} ضمن بيانات المحاكاة.`,
+          summaryEn: `Simulated sample case ${c.caseRef} loaded into workspace.`,
+          createdAt: c.createdAt,
+        },
+      ];
+    }
+    writeJson(EVENTS_KEY, eventsMap);
+  }
+  return [...list].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+}
+
+function notifyListeners(nextCases: OperationalCase[]) {
+  const sorted = [...nextCases].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+  for (const listener of listeners) {
+    listener(sorted);
+  }
+}
+
+function saveCasesInternal(nextCases: OperationalCase[]) {
+  writeJson(CASES_KEY, nextCases);
+  notifyListeners(nextCases);
+}
+
+function appendCaseEvent(caseId: string, event: CaseEvent) {
+  const map = readJson<Record<string, CaseEvent[]>>(EVENTS_KEY, {});
+  const list = map[caseId] || [];
+  list.push(event);
+  map[caseId] = list;
+  writeJson(EVENTS_KEY, map);
+}
+
+function appendCaseEvidence(caseId: string, item: CaseEvidence) {
+  const map = readJson<Record<string, CaseEvidence[]>>(EVIDENCE_KEY, {});
+  const list = map[caseId] || [];
+  list.push(item);
+  map[caseId] = list;
+  writeJson(EVIDENCE_KEY, map);
+}
+
+export function subscribeDemoCases(listener: CasesListener): () => void {
+  listeners.add(listener);
+  listener(readCasesInternal());
+
+  const onStorage = (ev: StorageEvent) => {
+    if (ev.key === CASES_KEY) {
+      listener(readCasesInternal());
+    }
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
 }
 
 export function generateCaseRef(): string {
@@ -72,63 +186,32 @@ export async function sha256Short(file: File): Promise<string> {
 }
 
 export function isUserAdmin(): boolean {
-  const user = auth.currentUser;
-  if (!user || !user.emailVerified) return false;
-  return user.email === ADMIN_BOOTSTRAP_EMAIL;
+  const session = loadStoredDemoSession();
+  return session?.role === 'admin';
 }
 
 export async function ensureUserProfile(preferredLang: Language = 'en'): Promise<UserProfile> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-  const path = `users/${user.uid}`;
-  try {
-    const snap = await getDoc(doc(db, 'users', user.uid));
-    if (snap.exists()) {
-      return snap.data() as UserProfile;
-    }
-    const now = new Date().toISOString();
-    const profile: UserProfile = {
-      uid: user.uid,
-      displayName: (user.displayName || 'SURA User').slice(0, 120),
-      workspaceRole: isUserAdmin() ? 'operator' : 'pilgrim',
-      preferredLang,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'users', user.uid), profile);
-    batch.set(doc(db, 'users', user.uid, 'private', 'info'), {
-      uid: user.uid,
-      email: (user.email || '').slice(0, 200),
-      phone: '',
-      updatedAt: now,
-    });
-    await batch.commit();
-    return profile;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  const session = loadStoredDemoSession();
+  const now = new Date().toISOString();
+  return {
+    uid: session?.accountId || 'acct_pilgrim',
+    displayName: session?.displayNameEn || 'Demo User',
+    workspaceRole:
+      session?.role === 'provider_rep'
+        ? 'provider'
+        : session?.role === 'pilgrim'
+          ? 'pilgrim'
+          : 'operator',
+    preferredLang,
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 export async function updateUserPreferences(
-  updates: Partial<Pick<UserProfile, 'workspaceRole' | 'preferredLang' | 'assignedProviderId'>>,
+  _updates: Partial<Pick<UserProfile, 'workspaceRole' | 'preferredLang' | 'assignedProviderId'>>,
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) return;
-  const path = `users/${user.uid}`;
-  try {
-    const payload: Record<string, unknown> = {
-      updatedAt: new Date().toISOString(),
-    };
-    if (updates.workspaceRole) payload.workspaceRole = updates.workspaceRole;
-    if (updates.preferredLang) payload.preferredLang = updates.preferredLang;
-    if (updates.assignedProviderId !== undefined) {
-      payload.assignedProviderId = updates.assignedProviderId.slice(0, 128);
-    }
-    await updateDoc(doc(db, 'users', user.uid), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  // Preferences are managed in-session in prototype demo mode.
 }
 
 export async function loadReferenceCatalogs(): Promise<{
@@ -136,82 +219,41 @@ export async function loadReferenceCatalogs(): Promise<{
   obligations: ServiceObligation[];
   policies: EscalationPolicy[];
 }> {
-  try {
-    const [provSnap, oblSnap, polSnap] = await Promise.all([
-      getDocs(query(collection(db, 'providers'), limit(30))),
-      getDocs(query(collection(db, 'obligations'), limit(40))),
-      getDocs(query(collection(db, 'escalationPolicies'), limit(20))),
-    ]);
-
-    const providers = provSnap.empty
-      ? SIMULATED_PROVIDERS
-      : provSnap.docs.map((d) => d.data() as ServiceProvider);
-    const obligations = oblSnap.empty
-      ? SIMULATED_OBLIGATIONS
-      : oblSnap.docs.map((d) => d.data() as ServiceObligation);
-    const policies = polSnap.empty
-      ? SIMULATED_ESCALATION_POLICIES
-      : polSnap.docs.map((d) => d.data() as EscalationPolicy);
-
-    return { providers, obligations, policies };
-  } catch {
-    // Reference catalogs gracefully use read-only simulated sample definitions when rules restrict unseeded reads
-    return {
-      providers: SIMULATED_PROVIDERS,
-      obligations: SIMULATED_OBLIGATIONS,
-      policies: SIMULATED_ESCALATION_POLICIES,
-    };
-  }
+  const storedPolicies = readJson<EscalationPolicy[]>(POLICIES_KEY, []);
+  return {
+    providers: SIMULATED_PROVIDERS,
+    obligations: SIMULATED_OBLIGATIONS,
+    policies: storedPolicies.length > 0 ? storedPolicies : SIMULATED_ESCALATION_POLICIES,
+  };
 }
 
 export async function seedSampleEnvironment(): Promise<{ seededCount: number }> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Sign in required');
+  const actor = getCurrentActor();
+  const seedCases = buildSeedCases('acct_pilgrim');
+  const existing = readCasesInternal();
+  const seedIds = new Set(seedCases.map((c) => c.id));
+  const preservedUserCases = existing.filter((c) => !seedIds.has(c.id));
+  const merged = [...preservedUserCases, ...seedCases];
 
-  const path = 'meta/demo_seed';
-  try {
-    const batch = writeBatch(db);
-    const nowIso = new Date().toISOString();
-
-    if (isUserAdmin()) {
-      for (const provider of SIMULATED_PROVIDERS) {
-        batch.set(doc(db, 'providers', provider.id), provider, { merge: true });
-      }
-      for (const obligation of SIMULATED_OBLIGATIONS) {
-        batch.set(doc(db, 'obligations', obligation.id), obligation, { merge: true });
-      }
-      for (const policy of SIMULATED_ESCALATION_POLICIES) {
-        batch.set(doc(db, 'escalationPolicies', policy.id), policy, { merge: true });
-      }
-      batch.set(doc(db, 'meta', 'demo_seed'), {
-        id: 'demo_seed',
-        seededByUid: user.uid,
-        seededAt: nowIso,
-      });
-    }
-
-    const seedCases = buildSeedCases(user.uid);
-    for (const c of seedCases) {
-      batch.set(doc(db, 'cases', c.id), c);
-      const evId = sanitizeId(`ev_init_${c.id}`);
-      batch.set(doc(db, 'cases', c.id, 'events', evId), {
-        id: evId,
+  const eventsMap = readJson<Record<string, CaseEvent[]>>(EVENTS_KEY, {});
+  for (const c of seedCases) {
+    eventsMap[c.id] = [
+      {
+        id: sanitizeId(`ev_init_${c.id}`),
         caseId: c.id,
-        actorUid: user.uid,
+        actorUid: actor.uid,
         actorRole: 'system',
         actorLabel: 'SURA Sample Seed',
         actionType: 'received',
         summaryAr: `تم تحميل الحالة التجريبية ${c.caseRef} ضمن بيانات المحاكاة.`,
         summaryEn: `Simulated sample case ${c.caseRef} loaded into workspace.`,
         createdAt: c.createdAt,
-      } satisfies CaseEvent);
-    }
-
-    await batch.commit();
-    return { seededCount: seedCases.length };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+      },
+    ];
   }
+  writeJson(EVENTS_KEY, eventsMap);
+  saveCasesInternal(merged);
+  return { seededCount: seedCases.length };
 }
 
 export async function createCaseFromAnalysis(params: {
@@ -230,9 +272,7 @@ export async function createCaseFromAnalysis(params: {
     checksum: string;
   } | null;
 }): Promise<OperationalCase> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-
+  const actor = getCurrentActor();
   const caseId = generateDocId('case');
   const caseRef = generateCaseRef();
   const nowMs = Date.now();
@@ -258,7 +298,7 @@ export async function createCaseFromAnalysis(params: {
   const newCase: OperationalCase = {
     id: caseId,
     caseRef,
-    reporterUid: user.uid,
+    reporterUid: actor.uid,
     titleAr: (params.analysis.titleAr || 'بلاغ خدمة جديد').slice(0, 240),
     titleEn: (params.analysis.titleEn || 'New Service Report').slice(0, 240),
     description: params.description.trim().slice(0, 4000),
@@ -289,67 +329,49 @@ export async function createCaseFromAnalysis(params: {
     updatedAt: nowIso,
   };
 
-  const batch = writeBatch(db);
-  batch.set(doc(db, 'cases', caseId), newCase);
-
-  // Isolated PII contact document (owner or admin only)
-  batch.set(doc(db, 'cases', caseId, 'private', 'contact'), {
+  appendCaseEvent(caseId, {
+    id: generateDocId('ev_recv'),
     caseId,
-    reporterUid: user.uid,
-    contactName: (params.contactName || user.displayName || '').slice(0, 120),
-    contactPhone: (params.contactPhone || '').slice(0, 40),
-    contactEmail: (user.email || '').slice(0, 200),
-    createdAt: nowIso,
-  });
-
-  // Append-only lifecycle audit trail events
-  const ev1 = generateDocId('ev_recv');
-  batch.set(doc(db, 'cases', caseId, 'events', ev1), {
-    id: ev1,
-    caseId,
-    actorUid: user.uid,
+    actorUid: actor.uid,
     actorRole: 'pilgrim',
-    actorLabel: (params.contactName || user.displayName || 'Pilgrim Reporter').slice(0, 120),
+    actorLabel: (params.contactName || actor.label).slice(0, 120),
     actionType: 'received',
     summaryAr: `تم استلام البلاغ وتسجيله بالرقم المرجعي ${caseRef}.`,
     summaryEn: `Report received and registered under reference ${caseRef}.`,
     createdAt: new Date(nowMs).toISOString(),
-  } satisfies CaseEvent);
+  });
 
-  const ev2 = generateDocId('ev_ai');
-  batch.set(doc(db, 'cases', caseId, 'events', ev2), {
-    id: ev2,
+  appendCaseEvent(caseId, {
+    id: generateDocId('ev_ai'),
     caseId,
-    actorUid: user.uid,
+    actorUid: actor.uid,
     actorRole: 'ai_assistant',
     actorLabel: 'SURA AI Triage (Advisory)',
     actionType: 'ai_analyzed',
     summaryAr: `تم تصنيف البلاغ (${newCase.category}) وتقدير الأولوية (${newCase.urgency}) بشكل استرشادي.`,
     summaryEn: `Advisory classification: ${newCase.category} · priority ${newCase.urgency}.`,
     createdAt: new Date(nowMs + 10).toISOString(),
-  } satisfies CaseEvent);
+  });
 
   if (matchedProvider) {
-    const ev3 = generateDocId('ev_asgn');
-    batch.set(doc(db, 'cases', caseId, 'events', ev3), {
-      id: ev3,
+    appendCaseEvent(caseId, {
+      id: generateDocId('ev_asgn'),
       caseId,
-      actorUid: user.uid,
+      actorUid: actor.uid,
       actorRole: 'system',
       actorLabel: 'SURA Routing Engine',
       actionType: 'assigned',
       summaryAr: `تمت إحالة الحالة إلى ${matchedProvider.nameAr}${matchedObligation ? ` وفق النموذج ${matchedObligation.code} (${slaHours} ساعة)` : ''}.`,
       summaryEn: `Assigned to ${matchedProvider.nameEn}${matchedObligation ? ` under sample SLA ${matchedObligation.code} (${slaHours}h)` : ''}.`,
       createdAt: new Date(nowMs + 20).toISOString(),
-    } satisfies CaseEvent);
+    });
   }
 
   if (params.attachSamplePhoto) {
-    const evidId = generateDocId('evid_sample');
-    batch.set(doc(db, 'cases', caseId, 'evidence', evidId), {
-      id: evidId,
+    appendCaseEvidence(caseId, {
+      id: generateDocId('evid_sample'),
       caseId,
-      uploadedByUid: user.uid,
+      uploadedByUid: actor.uid,
       uploadedByRole: 'pilgrim',
       fileName: 'hotel_room_thermostat_sample.jpg',
       mimeType: 'image/jpeg',
@@ -358,15 +380,14 @@ export async function createCaseFromAnalysis(params: {
       caption: 'Sample thermostat photograph attached for demonstration.',
       sampleAssetPath: SAMPLE_HOTEL_EVIDENCE_IMAGE,
       createdAt: nowIso,
-    } satisfies CaseEvidence);
+    });
   }
 
   if (params.uploadedFile) {
-    const evidId = generateDocId('evid_file');
-    batch.set(doc(db, 'cases', caseId, 'evidence', evidId), {
-      id: evidId,
+    appendCaseEvidence(caseId, {
+      id: generateDocId('evid_file'),
       caseId,
-      uploadedByUid: user.uid,
+      uploadedByUid: actor.uid,
       uploadedByRole: 'pilgrim',
       fileName: params.uploadedFile.file.name.slice(0, 180),
       mimeType: (params.uploadedFile.file.type || 'application/octet-stream').slice(0, 100),
@@ -374,15 +395,30 @@ export async function createCaseFromAnalysis(params: {
       sha256Short: params.uploadedFile.checksum,
       caption: 'Supporting attachment submitted with complaint.',
       createdAt: nowIso,
-    } satisfies CaseEvidence);
+    });
   }
 
-  try {
-    await batch.commit();
-    return newCase;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `cases/${caseId}`);
-  }
+  const next = [newCase, ...readCasesInternal()];
+  saveCasesInternal(next);
+  return newCase;
+}
+
+function patchCase(
+  caseId: string,
+  updater: (existing: OperationalCase) => OperationalCase,
+): OperationalCase {
+  const list = readCasesInternal();
+  let updated: OperationalCase | null = null;
+  const next = list.map((item) => {
+    if (item.id === caseId) {
+      updated = updater(item);
+      return updated;
+    }
+    return item;
+  });
+  if (!updated) throw new Error('Case not found.');
+  saveCasesInternal(next);
+  return updated;
 }
 
 export async function submitProviderResponse(params: {
@@ -393,40 +429,27 @@ export async function submitProviderResponse(params: {
   attachSamplePhoto?: boolean;
   uploadedFile?: { file: File; checksum: string } | null;
 }): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-
+  const actor = getCurrentActor();
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const caseRef = doc(db, 'cases', params.caseItem.id);
-  const batch = writeBatch(db);
 
-  batch.update(caseRef, {
-    status: 'verification',
-    providerResponseText: params.responseText.trim().slice(0, 2500),
-    providerRespondedAtMs: nowMs,
-    updatedAt: nowIso,
-  });
-
-  const evId = generateDocId('ev_prov');
-  batch.set(doc(db, 'cases', params.caseItem.id, 'events', evId), {
-    id: evId,
+  appendCaseEvent(params.caseItem.id, {
+    id: generateDocId('ev_prov'),
     caseId: params.caseItem.id,
-    actorUid: user.uid,
+    actorUid: actor.uid,
     actorRole: 'provider',
     actorLabel: params.providerLabel.slice(0, 120),
     actionType: 'provider_responded',
-    summaryAr: `قدّم مزود الخدمة رداً تصحيحياً وأحيلت الحالة للتحقق التشغيلي.`,
-    summaryEn: `Service provider submitted corrective response; moved to verification.`,
+    summaryAr: 'قدّم مزود الخدمة رداً تصحيحياً وأحيلت الحالة للتحقق التشغيلي.',
+    summaryEn: 'Service provider submitted corrective response; moved to verification.',
     createdAt: nowIso,
-  } satisfies CaseEvent);
+  });
 
   if (params.attachSamplePhoto) {
-    const evidId = generateDocId('evid_prov_sample');
-    batch.set(doc(db, 'cases', params.caseItem.id, 'evidence', evidId), {
-      id: evidId,
+    appendCaseEvidence(params.caseItem.id, {
+      id: generateDocId('evid_prov_sample'),
       caseId: params.caseItem.id,
-      uploadedByUid: user.uid,
+      uploadedByUid: actor.uid,
       uploadedByRole: 'provider',
       fileName: 'provider_inspection_thermostat.jpg',
       mimeType: 'image/jpeg',
@@ -435,15 +458,14 @@ export async function submitProviderResponse(params: {
       caption: (params.evidenceCaption || 'Post-inspection thermostat reading (sample)').slice(0, 400),
       sampleAssetPath: SAMPLE_HOTEL_EVIDENCE_IMAGE,
       createdAt: nowIso,
-    } satisfies CaseEvidence);
+    });
   }
 
   if (params.uploadedFile) {
-    const evidId = generateDocId('evid_prov_file');
-    batch.set(doc(db, 'cases', params.caseItem.id, 'evidence', evidId), {
-      id: evidId,
+    appendCaseEvidence(params.caseItem.id, {
+      id: generateDocId('evid_prov_file'),
       caseId: params.caseItem.id,
-      uploadedByUid: user.uid,
+      uploadedByUid: actor.uid,
       uploadedByRole: 'provider',
       fileName: params.uploadedFile.file.name.slice(0, 180),
       mimeType: (params.uploadedFile.file.type || 'application/octet-stream').slice(0, 100),
@@ -451,219 +473,179 @@ export async function submitProviderResponse(params: {
       sha256Short: params.uploadedFile.checksum,
       caption: (params.evidenceCaption || 'Provider corrective action evidence').slice(0, 400),
       createdAt: nowIso,
-    } satisfies CaseEvidence);
+    });
   }
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cases/${params.caseItem.id}`);
-  }
+  patchCase(params.caseItem.id, (existing) => ({
+    ...existing,
+    status: 'verification',
+    providerResponseText: params.responseText.trim().slice(0, 2500),
+    providerRespondedAtMs: nowMs,
+    updatedAt: nowIso,
+  }));
 }
 
 export async function verifyAndResolveCase(params: {
   caseItem: OperationalCase;
   resolutionNote: string;
 }): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-
+  const actor = getCurrentActor();
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const batch = writeBatch(db);
 
-  batch.update(doc(db, 'cases', params.caseItem.id), {
-    status: 'resolved',
-    resolutionSummary: params.resolutionNote.trim().slice(0, 2000),
-    resolvedAtMs: nowMs,
-    updatedAt: nowIso,
-  });
-
-  const evId = generateDocId('ev_res');
-  batch.set(doc(db, 'cases', params.caseItem.id, 'events', evId), {
-    id: evId,
+  appendCaseEvent(params.caseItem.id, {
+    id: generateDocId('ev_res'),
     caseId: params.caseItem.id,
-    actorUid: user.uid,
+    actorUid: actor.uid,
     actorRole: 'operator',
-    actorLabel: (user.displayName || 'Operations Supervisor').slice(0, 120),
+    actorLabel: actor.label,
     actionType: 'resolved',
     summaryAr: `تم التحقق من المعالجة وإغلاق الحالة: ${params.resolutionNote.trim().slice(0, 300)}`,
     summaryEn: `Resolution verified and case closed: ${params.resolutionNote.trim().slice(0, 300)}`,
     createdAt: nowIso,
-  } satisfies CaseEvent);
+  });
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cases/${params.caseItem.id}`);
-  }
+  patchCase(params.caseItem.id, (existing) => ({
+    ...existing,
+    status: 'resolved',
+    resolutionSummary: params.resolutionNote.trim().slice(0, 2000),
+    resolvedAtMs: nowMs,
+    updatedAt: nowIso,
+  }));
 }
 
 export async function escalateCase(params: {
   caseItem: OperationalCase;
   reason: string;
 }): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-
+  const actor = getCurrentActor();
   const nowIso = new Date().toISOString();
   const nextLevel = Math.min((params.caseItem.escalationLevel || 0) + 1, 3);
-  const batch = writeBatch(db);
 
-  batch.update(doc(db, 'cases', params.caseItem.id), {
-    status: 'escalated',
-    escalationLevel: nextLevel,
-    escalationReason: params.reason.trim().slice(0, 1000),
-    updatedAt: nowIso,
-  });
-
-  const evId = generateDocId('ev_esc');
-  batch.set(doc(db, 'cases', params.caseItem.id, 'events', evId), {
-    id: evId,
+  appendCaseEvent(params.caseItem.id, {
+    id: generateDocId('ev_esc'),
     caseId: params.caseItem.id,
-    actorUid: user.uid,
+    actorUid: actor.uid,
     actorRole: 'operator',
-    actorLabel: (user.displayName || 'Operations Supervisor').slice(0, 120),
+    actorLabel: actor.label,
     actionType: 'escalated',
     summaryAr: `تم تصعيد الحالة إلى المستوى ${nextLevel}: ${params.reason.trim().slice(0, 300)}`,
     summaryEn: `Case escalated to level ${nextLevel}: ${params.reason.trim().slice(0, 300)}`,
     createdAt: nowIso,
-  } satisfies CaseEvent);
+  });
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cases/${params.caseItem.id}`);
-  }
+  patchCase(params.caseItem.id, (existing) => ({
+    ...existing,
+    status: 'escalated',
+    escalationLevel: nextLevel,
+    escalationReason: params.reason.trim().slice(0, 1000),
+    updatedAt: nowIso,
+  }));
 }
 
 export async function reassignCaseProvider(params: {
   caseItem: OperationalCase;
   provider: ServiceProvider;
 }): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-
+  const actor = getCurrentActor();
   const nowIso = new Date().toISOString();
-  const batch = writeBatch(db);
 
-  batch.update(doc(db, 'cases', params.caseItem.id), {
-    status: params.caseItem.status === 'classified' || params.caseItem.status === 'received' ? 'assigned' : params.caseItem.status,
-    providerId: params.provider.id,
-    providerNameAr: params.provider.nameAr,
-    providerNameEn: params.provider.nameEn,
-    updatedAt: nowIso,
-  });
-
-  const evId = generateDocId('ev_re');
-  batch.set(doc(db, 'cases', params.caseItem.id, 'events', evId), {
-    id: evId,
+  appendCaseEvent(params.caseItem.id, {
+    id: generateDocId('ev_re'),
     caseId: params.caseItem.id,
-    actorUid: user.uid,
+    actorUid: actor.uid,
     actorRole: 'operator',
-    actorLabel: (user.displayName || 'Operations Supervisor').slice(0, 120),
+    actorLabel: actor.label,
     actionType: 'assigned',
     summaryAr: `تم إسناد الحالة إلى ${params.provider.nameAr}.`,
     summaryEn: `Case assigned to ${params.provider.nameEn}.`,
     createdAt: nowIso,
-  } satisfies CaseEvent);
+  });
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cases/${params.caseItem.id}`);
-  }
+  patchCase(params.caseItem.id, (existing) => ({
+    ...existing,
+    status:
+      existing.status === 'classified' || existing.status === 'received'
+        ? 'assigned'
+        : existing.status,
+    providerId: params.provider.id,
+    providerNameAr: params.provider.nameAr,
+    providerNameEn: params.provider.nameEn,
+    updatedAt: nowIso,
+  }));
 }
 
 export async function flagCaseOverdue(caseItem: OperationalCase): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-
+  const actor = getCurrentActor();
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const batch = writeBatch(db);
 
-  batch.update(doc(db, 'cases', caseItem.id), {
-    slaDeadlineMs: nowMs - 35 * 60 * 1000,
-    updatedAt: nowIso,
-  });
-
-  const evId = generateDocId('ev_sla');
-  batch.set(doc(db, 'cases', caseItem.id, 'events', evId), {
-    id: evId,
+  appendCaseEvent(caseItem.id, {
+    id: generateDocId('ev_sla'),
     caseId: caseItem.id,
-    actorUid: user.uid,
+    actorUid: actor.uid,
     actorRole: 'system',
     actorLabel: 'SLA Monitor (Simulation)',
     actionType: 'sla_flagged',
     summaryAr: 'تم رصد تجاوز تجريبي لمهلة SLA وإخطار مشغل العمليات.',
     summaryEn: 'Simulated SLA breach flagged and operator notified for escalation review.',
     createdAt: nowIso,
-  } satisfies CaseEvent);
+  });
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cases/${caseItem.id}`);
-  }
+  patchCase(caseItem.id, (existing) => ({
+    ...existing,
+    slaDeadlineMs: nowMs - 35 * 60 * 1000,
+    updatedAt: nowIso,
+  }));
 }
 
 export async function confirmGuestResolution(
   caseItem: OperationalCase,
   confirmed: boolean,
 ): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Authentication required');
-
+  const actor = getCurrentActor();
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const batch = writeBatch(db);
 
   if (confirmed) {
-    batch.update(doc(db, 'cases', caseItem.id), {
-      status: 'resolved',
-      resolutionSummary: 'Guest confirmed resolution received and case closed.',
-      resolvedAtMs: nowMs,
-      updatedAt: nowIso,
-    });
-    const evId = generateDocId('ev_gok');
-    batch.set(doc(db, 'cases', caseItem.id, 'events', evId), {
-      id: evId,
+    appendCaseEvent(caseItem.id, {
+      id: generateDocId('ev_gok'),
       caseId: caseItem.id,
-      actorUid: user.uid,
+      actorUid: actor.uid,
       actorRole: 'pilgrim',
-      actorLabel: (user.displayName || 'Guest of Allah').slice(0, 120),
+      actorLabel: actor.label,
       actionType: 'resolved',
       summaryAr: 'أكّد ضيف الرحمن وصول الحل وأُغلق البلاغ نهائياً.',
       summaryEn: 'Pilgrim confirmed resolution received; case closed.',
       createdAt: nowIso,
-    } satisfies CaseEvent);
+    });
+    patchCase(caseItem.id, (existing) => ({
+      ...existing,
+      status: 'resolved',
+      resolutionSummary: 'Guest confirmed resolution received and case closed.',
+      resolvedAtMs: nowMs,
+      updatedAt: nowIso,
+    }));
   } else {
     const nextLevel = Math.min((caseItem.escalationLevel || 0) + 1, 3);
-    batch.update(doc(db, 'cases', caseItem.id), {
-      status: 'escalated',
-      escalationLevel: nextLevel,
-      escalationReason: 'Pilgrim reported the issue was not resolved.',
-      updatedAt: nowIso,
-    });
-    const evId = generateDocId('ev_gno');
-    batch.set(doc(db, 'cases', caseItem.id, 'events', evId), {
-      id: evId,
+    appendCaseEvent(caseItem.id, {
+      id: generateDocId('ev_gno'),
       caseId: caseItem.id,
-      actorUid: user.uid,
+      actorUid: actor.uid,
       actorRole: 'pilgrim',
-      actorLabel: (user.displayName || 'Guest of Allah').slice(0, 120),
+      actorLabel: actor.label,
       actionType: 'escalated',
       summaryAr: 'أفاد ضيف الرحمن بعدم وصول الحل، وتم تصعيد البلاغ تلقائياً للمشرف.',
       summaryEn: 'Pilgrim reported resolution was not received; escalated to Supervisor.',
       createdAt: nowIso,
-    } satisfies CaseEvent);
-  }
-
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `cases/${caseItem.id}`);
+    });
+    patchCase(caseItem.id, (existing) => ({
+      ...existing,
+      status: 'escalated',
+      escalationLevel: nextLevel,
+      escalationReason: 'Pilgrim reported the issue was not resolved.',
+      updatedAt: nowIso,
+    }));
   }
 }
 
@@ -671,30 +653,23 @@ export async function fetchCaseDetails(caseId: string): Promise<{
   events: CaseEvent[];
   evidence: CaseEvidence[];
 }> {
-  try {
-    const [eventsSnap, evidSnap] = await Promise.all([
-      getDocs(
-        query(collection(db, 'cases', caseId, 'events'), orderBy('createdAt', 'asc'), limit(100)),
-      ),
-      getDocs(
-        query(collection(db, 'cases', caseId, 'evidence'), orderBy('createdAt', 'asc'), limit(50)),
-      ),
-    ]);
-    return {
-      events: eventsSnap.docs.map((d) => d.data() as CaseEvent),
-      evidence: evidSnap.docs.map((d) => d.data() as CaseEvidence),
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, `cases/${caseId}/events`);
-  }
+  const eventsMap = readJson<Record<string, CaseEvent[]>>(EVENTS_KEY, {});
+  const evidenceMap = readJson<Record<string, CaseEvidence[]>>(EVIDENCE_KEY, {});
+  return {
+    events: (eventsMap[caseId] || []).sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+    ),
+    evidence: evidenceMap[caseId] || [],
+  };
 }
 
 export function saveEscalationPolicyLocal(policy: EscalationPolicy): Promise<void> {
-  if (!isUserAdmin()) return Promise.resolve();
-  return setDoc(doc(db, 'escalationPolicies', policy.id), {
-    ...policy,
-    updatedAt: new Date().toISOString(),
-  }).catch((error) => handleFirestoreError(error, OperationType.UPDATE, `escalationPolicies/${policy.id}`));
+  const current = readJson<EscalationPolicy[]>(POLICIES_KEY, SIMULATED_ESCALATION_POLICIES);
+  const next = current.map((p) =>
+    p.id === policy.id ? { ...policy, updatedAt: new Date().toISOString() } : p,
+  );
+  writeJson(POLICIES_KEY, next);
+  return Promise.resolve();
 }
 
 export type { CaseCategory, CaseUrgency, WorkspaceRole };

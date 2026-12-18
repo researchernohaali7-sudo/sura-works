@@ -1,4 +1,14 @@
-import { Globe, ShieldCheck, ClipboardList, Building2, Activity } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Activity,
+  Building2,
+  ClipboardList,
+  Globe,
+  KeyRound,
+  LogIn,
+  ShieldAlert,
+} from 'lucide-react';
+import { DEMO_ACCOUNTS, type DemoAccountSpec } from '@/src/lib/demoAuth';
 import { getText } from '@/src/lib/i18n';
 import { HERO_ARCHITECTURE_IMAGE } from '@/src/lib/sampleData';
 import type { Language } from '@/src/types/sura';
@@ -6,7 +16,7 @@ import type { Language } from '@/src/types/sura';
 interface AuthGateProps {
   lang: Language;
   onToggleLang: () => void;
-  onSignIn: () => void;
+  onDemoLogin: (params: { pin: string; accountId?: string }) => Promise<void>;
   signingIn: boolean;
   errorMessage: string | null;
 }
@@ -14,12 +24,58 @@ interface AuthGateProps {
 export function AuthGate({
   lang,
   onToggleLang,
-  onSignIn,
+  onDemoLogin,
   signingIn,
   errorMessage,
 }: AuthGateProps) {
   const t = getText(lang);
   const isRtl = lang === 'ar';
+
+  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
+  const [pin, setPin] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const selectedAccount = DEMO_ACCOUNTS.find((a) => a.accountId === selectedAccountId);
+  const pinMatchedAccount = DEMO_ACCOUNTS.find((a) => a.pin === pin.trim());
+
+  function handleSelectAccount(account: DemoAccountSpec) {
+    setSelectedAccountId(account.accountId);
+    setPin(account.pin);
+    setLocalError(null);
+  }
+
+  function handlePinChange(value: string) {
+    const numericOnly = value.replace(/\D/g, '').slice(0, 4);
+    setPin(numericOnly);
+    setLocalError(null);
+    // If user types a known PIN directly, clear mismatching account selection automatically
+    if (numericOnly.length === 4) {
+      const matched = DEMO_ACCOUNTS.find((a) => a.pin === numericOnly);
+      if (matched) {
+        setSelectedAccountId(matched.accountId);
+      }
+    }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanPin = pin.trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      setLocalError(
+        isRtl
+          ? 'يرجى إدخال رمز PIN مكون من 4 أرقام (1234 أو 2345 أو 3456 أو 4567 أو 5678).'
+          : 'Please enter a 4-digit numeric PIN (1234, 2345, 3456, 4567, or 5678).',
+      );
+      return;
+    }
+    setLocalError(null);
+    await onDemoLogin({
+      pin: cleanPin,
+      accountId: selectedAccountId || undefined,
+    });
+  }
+
+  const displayError = localError || errorMessage;
 
   return (
     <div className="min-h-screen bg-[#F7F5F0] text-[#0B1F3A] flex flex-col">
@@ -46,10 +102,10 @@ export function AuthGate({
       </header>
 
       {/* Main split architectural layout */}
-      <main className="flex-1 w-full max-w-[1360px] mx-auto px-6 md:px-10 py-10 md:py-14 flex items-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-          {/* Left / primary visual showcase */}
-          <div className="lg:col-span-7 relative rounded-lg overflow-hidden min-h-[360px] lg:min-h-[540px] bg-[#0B1F3A]">
+      <main className="flex-1 w-full max-w-[1360px] mx-auto px-6 md:px-10 py-8 md:py-12 flex items-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
+          {/* Primary architectural showcase */}
+          <div className="lg:col-span-6 relative rounded-lg overflow-hidden min-h-[340px] lg:min-h-[600px] bg-[#0B1F3A]">
             <img
               src={HERO_ARCHITECTURE_IMAGE}
               alt="Contemporary Islamic geometric limestone colonnade in Makkah at dusk"
@@ -58,9 +114,11 @@ export function AuthGate({
             />
             <div className="absolute inset-0 bg-gradient-to-t from-[#071426]/92 via-[#0B1F3A]/55 to-[#0B1F3A]/20" />
 
-            <div className="relative z-10 h-full flex flex-col justify-end p-8 md:p-10 text-white max-w-2xl">
+            <div className="relative z-10 h-full flex flex-col justify-end p-8 md:p-10 text-white max-w-xl">
               <p className="text-xs font-medium text-[#99F6E4] tracking-wide mb-3">
-                {isRtl ? 'منصة تشغيلية تجريبية لخدمات الحج والعمرة' : 'Hajj & Umrah Operations Platform · Demonstration'}
+                {isRtl
+                  ? 'منصة تشغيلية تجريبية لخدمات الحج والعمرة'
+                  : 'Hajj & Umrah Operations Platform · Demonstration'}
               </p>
               <h1
                 className="text-3xl md:text-4xl font-semibold leading-tight tracking-tight mb-4"
@@ -68,9 +126,7 @@ export function AuthGate({
               >
                 {t.authHeroTitle}
               </h1>
-              <p className="text-sm md:text-base text-[#E2E8F0] leading-relaxed">
-                {t.authHeroSubtitle}
-              </p>
+              <p className="text-sm text-[#E2E8F0] leading-relaxed">{t.authHeroSubtitle}</p>
 
               <div className="mt-8 pt-6 border-t border-white/15 grid grid-cols-1 sm:grid-cols-3 gap-5 text-xs">
                 <div className="space-y-1">
@@ -98,50 +154,167 @@ export function AuthGate({
             </div>
           </div>
 
-          {/* Right / sign-in sheet */}
-          <div className="lg:col-span-5 flex flex-col justify-center bg-white border border-[#E0DAD0] rounded-lg p-8 md:p-10">
-            <div className="space-y-6">
-              <div>
-                <p className="text-xs font-medium text-[#0F766E] mb-2">
-                  {isRtl ? 'بوابة موحّدة · سُرى' : 'Unified Access · SURA'}
-                </p>
-                <h2 className="text-2xl font-semibold text-[#0B1F3A] tracking-tight">
-                  {t.authCardTitle}
-                </h2>
-                <p className="text-sm text-[#475569] leading-relaxed mt-2">
-                  {t.authCardHint}
-                </p>
+          {/* Right / Simple Internal Demo PIN Login Card */}
+          <div className="lg:col-span-6 flex flex-col justify-center bg-white border border-[#E0DAD0] rounded-lg p-6 md:p-8 space-y-5">
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-[#0F766E]">
+                {isRtl
+                  ? 'تسجيل دخول داخلي تجريبي · بدون Google أو OAuth'
+                  : 'Internal Demo Login · No Google or External Auth'}
+              </p>
+              <h2 className="text-2xl font-semibold text-[#0B1F3A] tracking-tight">
+                {t.authCardTitle}
+              </h2>
+              <p className="text-xs text-[#475569] leading-relaxed">{t.authCardHint}</p>
+            </div>
+
+            {/* Prototype-Only Warning Strip */}
+            <div className="p-3 rounded-md border border-[#E6D5A8] bg-[#FCF9EE] flex items-start gap-2.5 text-xs text-[#785914]">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-[#A16207]" />
+              <p className="leading-relaxed">
+                {isRtl
+                  ? 'آلية دخول تجريبية لأغراض العرض والاختبار فقط، ومفصولة عن مصادقة الإنتاج. لا تُستخدم رموز PIN الثابتة كآلية حماية في الأنظمة الفعلية.'
+                  : 'Prototype demonstration login only — clearly separated from production authentication. Never use hardcoded PINs for real deployed security.'}
+              </p>
+            </div>
+
+            {/* Login Form */}
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="sura-demo-account"
+                    className="block text-xs font-medium text-[#334155]"
+                  >
+                    {isRtl ? 'اسم المستخدم / الحساب' : 'Username / Demo Account'}
+                  </label>
+                  <select
+                    id="sura-demo-account"
+                    value={selectedAccountId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedAccountId(nextId);
+                      const found = DEMO_ACCOUNTS.find((a) => a.accountId === nextId);
+                      if (found) setPin(found.pin);
+                      setLocalError(null);
+                    }}
+                    className="w-full h-10 px-3 text-sm border border-[#D8D1C5] rounded-md bg-[#FCFBF9] text-[#0B1F3A] focus:outline-none focus:border-[#0F766E]"
+                  >
+                    <option value="">
+                      {isRtl ? 'تحديد تلقائي حسب PIN...' : 'Auto-detect by PIN...'}
+                    </option>
+                    {DEMO_ACCOUNTS.map((acc) => (
+                      <option key={acc.accountId} value={acc.accountId}>
+                        {isRtl
+                          ? `${acc.roleLabelAr} (${acc.username})`
+                          : `${acc.roleLabelEn} (${acc.username})`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="sura-demo-pin" className="block text-xs font-medium text-[#334155]">
+                    {isRtl ? 'رمز PIN (4 أرقام)' : 'Numeric PIN (4 digits)'}
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-[#64748B] absolute top-1/2 -translate-y-1/2 start-3" />
+                    <input
+                      id="sura-demo-pin"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      maxLength={4}
+                      value={pin}
+                      onChange={(e) => handlePinChange(e.target.value)}
+                      placeholder="1234"
+                      className="w-full h-10 ps-9 pe-3 text-sm font-mono tracking-[0.25em] tabular-nums border border-[#D8D1C5] rounded-md bg-[#FCFBF9] text-[#0B1F3A] focus:outline-none focus:border-[#0F766E]"
+                    />
+                  </div>
+                </div>
               </div>
 
-              {errorMessage && (
+              {(selectedAccount || pinMatchedAccount) && (
+                <p className="text-xs text-[#0F766E]">
+                  {isRtl ? 'الوجهة بعد الدخول:' : 'Redirects to:'}{' '}
+                  <strong className="font-medium text-[#0B1F3A]">
+                    {isRtl
+                      ? (selectedAccount || pinMatchedAccount)!.redirectLabelAr
+                      : (selectedAccount || pinMatchedAccount)!.redirectLabelEn}
+                  </strong>
+                </p>
+              )}
+
+              {displayError && (
                 <div
                   role="alert"
-                  className="p-3.5 rounded-md border border-[#FECACA] bg-[#FEF2F2] text-xs text-[#991B1B] leading-relaxed"
+                  className="p-3 rounded-md border border-[#FECACA] bg-[#FEF2F2] text-xs text-[#991B1B]"
                 >
-                  {errorMessage}
+                  {displayError}
                 </div>
               )}
 
               <button
-                type="button"
-                onClick={onSignIn}
-                disabled={signingIn}
-                className="w-full h-11 inline-flex items-center justify-center gap-2.5 bg-[#0B1F3A] text-white text-sm font-medium rounded-md hover:bg-[#132B4C] disabled:opacity-60 transition-colors"
+                type="submit"
+                disabled={signingIn || pin.length < 4}
+                className="w-full h-11 inline-flex items-center justify-center gap-2 bg-[#0B1F3A] text-white text-sm font-medium rounded-md hover:bg-[#132B4C] disabled:opacity-50 transition-colors"
               >
-                <ShieldCheck className="w-4 h-4 text-[#5EEAD4]" />
-                {signingIn ? (isRtl ? 'جاري تسجيل الدخول...' : 'Signing in...') : t.signInGoogle}
+                <LogIn className="w-4 h-4 text-[#5EEAD4]" />
+                {signingIn
+                  ? isRtl
+                    ? 'جاري التحقق والدخول...'
+                    : 'Validating PIN...'
+                  : isRtl
+                    ? 'دخول إلى المنصة'
+                    : 'Log in to SURA'}
               </button>
+            </form>
 
-              <div className="pt-5 border-t border-[#E5E0D6] space-y-3 text-xs text-[#64748B] leading-relaxed">
-                <p className="font-medium text-[#334155]">
-                  {isRtl ? 'إفصاح مهم حول البيانات والتكاملات:' : 'Transparency & Data Notice:'}
-                </p>
-                <p>{t.simulatedNotice}</p>
-                <p>
-                  {isRtl
-                    ? 'نتائج الذكاء الاصطناعي استرشادية لدعم العمليات فقط ولا تمثل قراراً نظامياً أو تعاقدياً ملزماً.'
-                    : 'AI classification and obligation suggestions are strictly advisory and never constitute legally binding or regulatory decisions.'}
-                </p>
+            {/* Role-Based Demo Account Selector Table */}
+            <div className="pt-4 border-t border-[#E5E0D6] space-y-2.5">
+              <p className="text-xs font-semibold text-[#334155]">
+                {isRtl
+                  ? 'حسابات العرض الجاهزة (اضغط لاختيار الحساب وتعبئة الرمز)'
+                  : 'Ready-to-Use Demo Accounts (click to select & fill PIN)'}
+              </p>
+
+              <div className="border border-[#E5E0D6] rounded-md divide-y divide-[#EFECE4] overflow-hidden">
+                {DEMO_ACCOUNTS.map((acc) => {
+                  const isSelected = selectedAccountId === acc.accountId;
+                  return (
+                    <button
+                      key={acc.accountId}
+                      type="button"
+                      onClick={() => handleSelectAccount(acc)}
+                      className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-start text-xs transition-colors ${
+                        isSelected
+                          ? 'bg-[#F0FDFA] text-[#0B1F3A]'
+                          : 'bg-white hover:bg-[#FAF8F4] text-[#334155]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <span className="font-semibold text-[#0B1F3A]">
+                          {isRtl ? acc.roleLabelAr : acc.roleLabelEn}
+                        </span>
+                        <span className="text-[#64748B]">
+                          {' '}· {isRtl ? acc.roleLabelEn : acc.roleLabelAr}
+                        </span>
+                        <p className="text-[11px] text-[#64748B] truncate">
+                          {isRtl ? acc.redirectLabelAr : acc.redirectLabelEn}
+                        </p>
+                      </div>
+                      <span
+                        className={`font-mono font-semibold tabular-nums px-2 py-1 rounded border shrink-0 ${
+                          isSelected
+                            ? 'border-[#0F766E] bg-white text-[#0F766E]'
+                            : 'border-[#E0DAD0] bg-[#FCFBF9] text-[#0B1F3A]'
+                        }`}
+                      >
+                        {acc.pin}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>

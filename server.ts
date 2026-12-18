@@ -729,6 +729,98 @@ async function startServer() {
     });
   });
 
+  // 4b. PROTOTYPE ONLY — Simple Demo PIN Login (clearly separated from production auth)
+  const DEMO_PIN_BY_ACCOUNT: Record<string, string> = {
+    acct_pilgrim: '1234',
+    acct_operator: '2345',
+    acct_provider: '3456',
+    acct_supervisor: '4567',
+    acct_admin: '5678',
+  };
+
+  const DemoLoginSchema = z.object({
+    pin: z.string().trim().regex(/^\d{4}$/, 'PIN must be exactly 4 digits.'),
+    accountId: z
+      .enum(['acct_pilgrim', 'acct_operator', 'acct_provider', 'acct_supervisor', 'acct_admin'])
+      .optional(),
+  });
+
+  app.post('/api/demo-auth/login', (req: Request, res: Response) => {
+    const parsed = DemoLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'INVALID_PIN_FORMAT',
+        message: 'Please enter a 4-digit numeric demo PIN (1234, 2345, 3456, 4567, or 5678).',
+      });
+      return;
+    }
+
+    const { pin, accountId } = parsed.data;
+    let matchedAccountId: string | null = null;
+
+    if (accountId) {
+      if (DEMO_PIN_BY_ACCOUNT[accountId] === pin) {
+        matchedAccountId = accountId;
+      }
+    } else {
+      matchedAccountId =
+        Object.keys(DEMO_PIN_BY_ACCOUNT).find((id) => DEMO_PIN_BY_ACCOUNT[id] === pin) || null;
+    }
+
+    if (!matchedAccountId) {
+      recordAudit({
+        actorAccountId: accountId || 'unknown',
+        actorRole: 'anonymous',
+        action: 'DEMO_LOGIN_FAILED',
+        resource: 'demo_auth',
+        outcome: 'denied',
+        reason: accountId
+          ? `PIN mismatch for selected demo account ${accountId}.`
+          : 'Unrecognized demo PIN entered.',
+      });
+      res.status(401).json({
+        error: 'INVALID_DEMO_PIN',
+        message: accountId
+          ? 'The PIN does not match the selected demo account.'
+          : 'Unrecognized demo PIN. Available test PINs: 1234, 2345, 3456, 4567, 5678.',
+      });
+      return;
+    }
+
+    const account = SIMULATED_TEST_ACCOUNTS[matchedAccountId];
+    const iat = Date.now();
+    const exp = iat + 6 * 60 * 60 * 1000;
+    const token = signIdentityToken({
+      accountId: account.accountId,
+      role: account.role,
+      scopedProviderId: account.scopedProviderId,
+      iat,
+      exp,
+    });
+
+    recordAudit({
+      actorAccountId: account.accountId,
+      actorRole: account.role,
+      action: 'DEMO_LOGIN_SUCCESS',
+      resource: `demo_auth:${account.accountId}`,
+      outcome: 'allowed',
+      reason: `Prototype demo PIN accepted; routed to ${account.role}.`,
+    });
+
+    res.json({
+      demoOnly: true,
+      token,
+      expiresAt: new Date(exp).toISOString(),
+      identity: account,
+      activationTrace: [
+        { step: 'demo_pin_check', status: 'verified', detail: 'Prototype PIN login' },
+        { step: 'token_issued', status: 'verified', detail: 'Signed demo session token' },
+        { step: 'permissions_resolved', status: 'verified', detail: `${account.permissions.length} demo permissions` },
+        { step: 'workspace_activated', status: 'verified', detail: account.role },
+      ],
+    });
+  });
+
   app.post('/api/identity/verify-session', (req: Request, res: Response) => {
     const account = extractBearerAccount(req);
     if (!account) {

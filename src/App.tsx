@@ -1,6 +1,4 @@
 import { useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Globe, LogOut, Menu, X } from 'lucide-react';
 import { AuthGate } from '@/src/components/AuthGate';
 import { CaseDrawer } from '@/src/components/CaseDrawer';
@@ -12,20 +10,17 @@ import { PilgrimPortal } from '@/src/components/PilgrimPortal';
 import { PrototypeComparison } from '@/src/components/PrototypeComparison';
 import { ProviderPortal } from '@/src/components/ProviderPortal';
 import {
-  ADMIN_BOOTSTRAP_EMAIL,
-  ensureUserProfile,
   loadReferenceCatalogs,
   seedSampleEnvironment,
-  updateUserPreferences,
+  subscribeDemoCases,
 } from '@/src/lib/caseService';
 import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-  testConnection,
-} from '@/src/lib/firebase';
+  authenticateDemoPin,
+  clearDemoSession,
+  getRedirectTargetForRole,
+  loadStoredDemoSession,
+  type DemoSession,
+} from '@/src/lib/demoAuth';
 import { getText } from '@/src/lib/i18n';
 import {
   AVATAR_SUPERVISOR_IMAGE,
@@ -47,15 +42,22 @@ type ToastState = { message: string; kind: 'success' | 'error' } | null;
 
 function SuraShell() {
   const [lang, setLang] = useState<Language>('en');
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
+  const [demoSession, setDemoSession] = useState<DemoSession | null>(() =>
+    loadStoredDemoSession(),
+  );
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [section, setSection] = useState<AppSection>('model1');
+  const initialRedirect = demoSession
+    ? getRedirectTargetForRole(demoSession.role)
+    : { section: 'core' as AppSection, roleView: 'pilgrim' as WorkspaceRole, model2AccountId: null };
+
+  const [section, setSection] = useState<AppSection>(initialRedirect.section);
   const [model1Host, setModel1Host] = useState<'nusuk' | 'tawakkalna'>('nusuk');
-  const [model2InitialAccount, setModel2InitialAccount] = useState<string | null>(null);
-  const [roleView, setRoleView] = useState<WorkspaceRole>('pilgrim');
+  const [model2InitialAccount, setModel2InitialAccount] = useState<string | null>(
+    initialRedirect.model2AccountId,
+  );
+  const [roleView, setRoleView] = useState<WorkspaceRole>(initialRedirect.roleView);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [cases, setCases] = useState<OperationalCase[]>([]);
@@ -72,67 +74,35 @@ function SuraShell() {
   const t = getText(lang);
   const isRtl = lang === 'ar';
 
-  // Sync HTML direction and lang for true Arabic RTL / English LTR
+  // Sync HTML direction and lang for Arabic RTL / English LTR
   useEffect(() => {
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
     document.documentElement.lang = lang;
   }, [lang]);
 
-  // One-time Firestore connection health check
+  // Load reference catalogs and subscribe to live local demo case store
   useEffect(() => {
-    void testConnection();
-  }, []);
+    if (!demoSession) return;
+    let active = true;
+    loadReferenceCatalogs()
+      .then((catalogs) => {
+        if (!active) return;
+        setProviders(catalogs.providers);
+        setObligations(catalogs.obligations);
+        setPolicies(catalogs.policies);
+      })
+      .catch(() => {
+        // fallback already seeded in state
+      });
 
-  // Auth listener
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-      if (nextUser) {
-        try {
-          const profile = await ensureUserProfile(lang);
-          setRoleView(profile.workspaceRole || 'pilgrim');
-          if (profile.preferredLang) setLang(profile.preferredLang);
-          const catalogs = await loadReferenceCatalogs();
-          setProviders(catalogs.providers);
-          setObligations(catalogs.obligations);
-          setPolicies(catalogs.policies);
-        } catch (err) {
-          console.error('Profile initialization error:', err);
-        }
-      } else {
-        setCases([]);
-        setSelectedCaseId(null);
-      }
+    const unsub = subscribeDemoCases((nextCases) => {
+      if (active) setCases(nextCases);
     });
-    return unsub;
-  }, []);
-
-  // Real-time bounded listener for shared cases (gated strictly on authReady + uid)
-  const uid = user?.uid;
-  const isAdmin = Boolean(user?.emailVerified && user.email === ADMIN_BOOTSTRAP_EMAIL);
-
-  useEffect(() => {
-    if (!authReady || !uid) return;
-    const casesPath = 'cases';
-    const q = isAdmin
-      ? query(collection(db, casesPath), limit(60))
-      : query(collection(db, casesPath), where('reporterUid', '==', uid), limit(60));
-
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs
-          .map((d) => d.data() as OperationalCase)
-          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-        setCases(list);
-      },
-      (error) => {
-        handleFirestoreError(error, OperationType.LIST, casesPath);
-      },
-    );
-    return unsubscribe;
-  }, [authReady, uid, isAdmin]);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [demoSession?.accountId]);
 
   function showToast(message: string, kind: 'success' | 'error' = 'success') {
     setToast({ message, kind });
@@ -142,40 +112,50 @@ function SuraShell() {
   }
 
   function handleToggleLang() {
-    const next: Language = lang === 'en' ? 'ar' : 'en';
-    setLang(next);
-    if (user) {
-      void updateUserPreferences({ preferredLang: next });
-    }
+    setLang((prev) => (prev === 'en' ? 'ar' : 'en'));
   }
 
   function handleSwitchRole(next: WorkspaceRole) {
     setRoleView(next);
     setMobileMenuOpen(false);
-    if (user) {
-      void updateUserPreferences({ workspaceRole: next });
-    }
   }
 
-  async function handleSignIn() {
+  async function handleDemoLogin(params: { pin: string; accountId?: string }) {
     setSigningIn(true);
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const session = await authenticateDemoPin(params);
+      const target = getRedirectTargetForRole(session.role);
+      setDemoSession(session);
+      setSection(target.section);
+      setRoleView(target.roleView);
+      setModel2InitialAccount(target.model2AccountId);
+      setSelectedCaseId(null);
+      showToast(
+        isRtl
+          ? `تم الدخول التجريبي بدور: ${session.roleLabelAr}`
+          : `Signed in (demo) as ${session.roleLabelEn}.`,
+      );
     } catch (err) {
       setAuthError(
         err instanceof Error
           ? err.message
-          : 'Sign-in was cancelled or blocked. Please try again.',
+          : 'Invalid demo PIN. Use 1234, 2345, 3456, 4567, or 5678.',
       );
     } finally {
       setSigningIn(false);
     }
   }
 
-  async function handleSignOut() {
-    await signOut(auth);
-    showToast(isRtl ? 'تم تسجيل الخروج.' : 'Signed out.');
+  function handleLogout() {
+    clearDemoSession();
+    setDemoSession(null);
+    setCases([]);
+    setSelectedCaseId(null);
+    setModel2InitialAccount(null);
+    setAuthError(null);
+    setMobileMenuOpen(false);
+    showToast(isRtl ? 'تم تسجيل الخروج.' : 'Logged out.');
   }
 
   async function handleSeedSampleData() {
@@ -198,20 +178,12 @@ function SuraShell() {
     setSessionPreviews((prev) => ({ ...prev, [fileName]: url }));
   }
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#F7F5F0] flex items-center justify-center">
-        <p className="text-sm text-[#475569]">Loading SURA | سُرى...</p>
-      </div>
-    );
-  }
-
-  if (!user) {
+  if (!demoSession) {
     return (
       <AuthGate
         lang={lang}
         onToggleLang={handleToggleLang}
-        onSignIn={handleSignIn}
+        onDemoLogin={handleDemoLogin}
         signingIn={signingIn}
         errorMessage={authError}
       />
@@ -224,7 +196,7 @@ function SuraShell() {
     <div className="min-h-screen bg-[#F7F5F0] text-[#0B1F3A] flex flex-col">
       {/* Clean 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#E0DAD0]">
-        <div className="max-w-[1400px] mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1400px] mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-6">
           {/* Zone 1: Brand wordmark */}
           <button
             type="button"
@@ -242,10 +214,10 @@ function SuraShell() {
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
             {(
               [
+                { id: 'core', label: isRtl ? 'المنصة الأساسية' : 'Core Platform' },
                 { id: 'model1', label: isRtl ? 'النموذج 1: مدمجة' : 'Model 1: Embedded' },
                 { id: 'model2', label: isRtl ? 'النموذج 2: بالهوية' : 'Model 2: Identity' },
                 { id: 'comparison', label: isRtl ? 'المقارنة' : 'Comparison' },
-                { id: 'core', label: isRtl ? 'المنصة الأساسية' : 'Core Platform' },
               ] as const
             ).map((item) => (
               <button
@@ -266,7 +238,7 @@ function SuraShell() {
             ))}
           </nav>
 
-          {/* Zone 3: Language toggle & compact user sign-out */}
+          {/* Zone 3: Language toggle & active demo user logout */}
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
@@ -279,17 +251,18 @@ function SuraShell() {
 
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={handleLogout}
               title={t.signOut}
-              className="hidden sm:inline-flex items-center gap-2 ps-1.5 pe-3 py-1 rounded-md border border-[#E0DAD0] bg-white hover:bg-[#F2EFE8] text-xs font-medium text-[#334155] whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-2 ps-1.5 pe-3 py-1 rounded-md border border-[#E0DAD0] bg-white hover:bg-[#FEF2F2] hover:border-[#FCA5A5] text-xs font-medium text-[#334155] hover:text-[#B91C1C] transition-colors whitespace-nowrap shrink-0"
             >
               <img
-                src={user.photoURL || AVATAR_SUPERVISOR_IMAGE}
-                alt={user.displayName || 'Account'}
+                src={AVATAR_SUPERVISOR_IMAGE}
+                alt={demoSession.displayNameEn}
                 referrerPolicy="no-referrer"
                 className="w-6 h-6 rounded object-cover"
               />
-              <LogOut className="w-3.5 h-3.5 text-[#64748B]" />
+              <span>{isRtl ? demoSession.roleLabelAr : demoSession.roleLabelEn}</span>
+              <LogOut className="w-3.5 h-3.5" />
             </button>
 
             <button
@@ -308,10 +281,10 @@ function SuraShell() {
           <div className="md:hidden border-t border-[#E5E0D6] bg-white px-4 py-3 space-y-1">
             {(
               [
+                { id: 'core', label: isRtl ? 'المنصة الأساسية' : 'Core Platform' },
                 { id: 'model1', label: isRtl ? 'النموذج 1: خدمة مدمجة' : 'Model 1: Embedded Service' },
                 { id: 'model2', label: isRtl ? 'النموذج 2: التفعيل بالهوية' : 'Model 2: Identity-Auto' },
                 { id: 'comparison', label: isRtl ? 'المقارنة والرحلات' : 'Prototype Comparison' },
-                { id: 'core', label: isRtl ? 'المنصة الأساسية' : 'Core Platform' },
               ] as const
             ).map((item) => (
               <button
@@ -332,10 +305,10 @@ function SuraShell() {
             ))}
             <button
               type="button"
-              onClick={handleSignOut}
+              onClick={handleLogout}
               className="w-full text-start px-3 py-2.5 text-sm text-[#B91C1C] hover:bg-[#FEF2F2] rounded-md"
             >
-              {t.signOut}
+              {t.signOut} ({isRtl ? demoSession.roleLabelAr : demoSession.roleLabelEn})
             </button>
           </div>
         )}
@@ -359,12 +332,13 @@ function SuraShell() {
 
         {section === 'model2' && (
           <Model2IdentityAuto
+            key={model2InitialAccount || 'none'}
             lang={lang}
             cases={cases}
             providers={providers}
             obligations={obligations}
             policies={policies}
-            currentUserUid={uid}
+            currentUserUid={demoSession.accountId}
             initialAccountId={model2InitialAccount}
             onOpenCase={(c) => setSelectedCaseId(c.id)}
             onUpdatePolicy={(updated) => {
@@ -416,8 +390,8 @@ function SuraShell() {
               </div>
               <p className="text-xs text-[#64748B]">
                 {isRtl
-                  ? 'جميع النماذج متصلة بنفس قاعدة البيانات المشتركة'
-                  : 'All workspaces share the same live Firestore case database'}
+                  ? `جلسة عرض تجريبية · ${demoSession.roleLabelAr} · بيانات محلية متزامنة`
+                  : `Demo session · ${demoSession.roleLabelEn} · Local persistent case store`}
               </p>
             </div>
 
@@ -472,7 +446,7 @@ function SuraShell() {
       <footer className="border-t border-[#E0DAD0] bg-[#FCFBF9] py-4 px-4 md:px-8">
         <div className="max-w-[1400px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#64748B]">
           <p>{t.disclaimerFooter}</p>
-          <p className="font-mono whitespace-nowrap">SURA | سُرى</p>
+          <p className="font-mono whitespace-nowrap">SURA | سُرى · Demo Mode</p>
         </div>
       </footer>
 
