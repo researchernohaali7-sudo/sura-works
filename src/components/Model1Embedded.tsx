@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useVoiceTools } from '@/src/hooks/useVoiceTools';
 import {
   ArrowLeft,
   ArrowRight,
@@ -78,10 +79,16 @@ export function Model1Embedded({
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [analysis, setAnalysis] = useState<AiAnalysisResult | null>(null);
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const handleVoiceChunk = useCallback((chunk: string) => {
+    setDescription((prev) => (prev.trim() ? `${prev.trim()} ${chunk}` : chunk));
+    setAnalysis(null);
+  }, []);
+  const voice = useVoiceTools({
+    speechLocale: isRtl ? 'ar-SA' : 'en-US',
+    coreLang: lang,
+    onTranscriptChunk: handleVoiceChunk,
+    onMessage: onToast,
+  });
   const [trackRef, setTrackRef] = useState('');
 
   // Embedded Operator State
@@ -143,56 +150,11 @@ export function Model1Embedded({
     return { total, assigned, resolved, overdue, onTimePct };
   }, [cases]);
 
-  async function handleVoiceToggle() {
-    if (recording) {
-      mediaRecorderRef.current?.stop();
-      setRecording(false);
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      onToast(isRtl ? 'المتصفح لا يدعم التسجيل الصوتي.' : 'Audio recording unavailable.', 'error');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((tr) => tr.stop());
-        setTranscribing(true);
-        try {
-          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-          const base64 = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(String(reader.result || '').split(',')[1] || '');
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-          const res = await fetch('/api/ai/transcribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64: base64, mimeType: 'audio/webm', language: lang }),
-          });
-          const data = (await res.json()) as { transcript?: string; message?: string };
-          if (!res.ok) throw new Error(data.message || 'Transcription failed.');
-          if (data.transcript) {
-            setDescription((prev) => (prev.trim() ? `${prev.trim()} ${data.transcript}` : data.transcript!));
-            setAnalysis(null);
-          }
-        } catch (err) {
-          onToast(err instanceof Error ? err.message : 'Voice error', 'error');
-        } finally {
-          setTranscribing(false);
-        }
-      };
-      mediaRecorderRef.current = recorder;
-      recorder.start();
-      setRecording(true);
-    } catch {
-      onToast(isRtl ? 'يرجى السماح بصلاحية الميكروفون.' : 'Microphone permission required.', 'error');
+  function handleVoiceToggle() {
+    if (voice.listening) {
+      voice.stopListening();
+    } else {
+      void voice.startListening();
     }
   }
 
@@ -760,21 +722,34 @@ export function Model1Embedded({
                   <button
                     type="button"
                     onClick={handleVoiceToggle}
-                    disabled={transcribing}
+                    disabled={voice.transcribing}
                     className={`h-10 inline-flex items-center justify-center gap-2 px-3 text-xs font-medium rounded-md border ${
-                      recording
+                      voice.listening
                         ? 'border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]'
-                        : 'border-[#D1D5DB] bg-white text-[#111827] hover:bg-[#F9FAFB]'
+                        : 'border-[#0F766E] bg-[#0F766E] text-white hover:bg-[#115E59]'
                     }`}
                   >
-                    {recording ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3.5 h-3.5" />}
-                    {recording
-                      ? isRtl ? 'إيقاف وتحويل لنص' : 'Stop & Transcribe'
-                      : transcribing
-                        ? isRtl ? 'جاري التحويل...' : 'Transcribing...'
-                        : isRtl ? 'إبلاغ بالصوت' : 'Voice Report'}
+                    {voice.listening ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3.5 h-3.5" />}
+                    {voice.listening ? (
+                      <>
+                        <span>{isRtl ? 'إيقاف التحدث' : 'Stop Speaking'}</span>
+                        <span className="font-mono tabular-nums text-[11px]">{voice.formattedTime}</span>
+                      </>
+                    ) : voice.transcribing ? (
+                      isRtl ? 'جاري التحويل...' : 'Transcribing...'
+                    ) : (
+                      isRtl ? 'التحدث الصوتي' : 'Speak Report'
+                    )}
                   </button>
                 </div>
+                {voice.listening && (
+                  <p className="px-3 py-2 rounded-md border border-[#99F6E4] bg-[#F0FDFA] text-xs text-[#115E59]">
+                    {voice.interimText ||
+                      (isRtl
+                        ? 'الميكروفون مفتوح — تحدث الآن وسيظهر النص مباشرةً...'
+                        : 'Microphone open — speak now for live transcription...')}
+                  </p>
+                )}
 
                 <div className="flex flex-wrap items-center gap-4 text-xs">
                   <label className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-[#D1D5DB] bg-white cursor-pointer">

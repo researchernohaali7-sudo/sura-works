@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -10,7 +10,10 @@ import {
   Send,
   Square,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { useVoiceTools } from '@/src/hooks/useVoiceTools';
 import {
   CATEGORY_LABELS,
   CHANNEL_LABELS,
@@ -90,11 +93,18 @@ export function PilgrimPortal({
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [lastCreatedRef, setLastCreatedRef] = useState<string | null>(null);
 
-  // Voice recording state (real MediaRecorder -> server Gemini 3.5 Transcribe)
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const handleTranscriptChunk = useCallback((chunk: string) => {
+    setDescription((prev) => (prev.trim() ? `${prev.trim()} ${chunk}` : chunk));
+    setChannel('voice');
+    setAnalysis(null);
+  }, []);
+
+  const voice = useVoiceTools({
+    speechLocale: pack.speechLocale,
+    coreLang: lang,
+    onTranscriptChunk: handleTranscriptChunk,
+    onMessage: onToast,
+  });
 
   // Case search
   const [refQuery, setRefQuery] = useState('');
@@ -136,89 +146,6 @@ export function PilgrimPortal({
     setUploadedFile({ file, checksum });
     if (file.type.startsWith('image/')) {
       onRegisterPreview(file.name, URL.createObjectURL(file));
-    }
-  }
-
-  async function handleStartRecording() {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      onToast(
-        isRtl
-          ? 'التسجيل الصوتي غير مدعوم في هذا المتصفح.'
-          : 'Audio recording is not supported in this browser.',
-        'error',
-      );
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      audioChunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((track) => track.stop());
-        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-        await transcribeAudioBlob(blob);
-      };
-      mediaRecorderRef.current = recorder;
-      recorder.start();
-      setRecording(true);
-      setChannel('voice');
-    } catch {
-      onToast(
-        isRtl
-          ? 'تعذر الوصول للميكروفون. يرجى السماح بالصلاحية ثم المحاولة.'
-          : 'Microphone access denied. Please allow microphone permission.',
-        'error',
-      );
-    }
-  }
-
-  function handleStopRecording() {
-    if (mediaRecorderRef.current && recording) {
-      mediaRecorderRef.current.stop();
-      setRecording(false);
-    }
-  }
-
-  async function transcribeAudioBlob(blob: Blob) {
-    setTranscribing(true);
-    try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const result = String(reader.result || '');
-          resolve(result.split(',')[1] || '');
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
-
-      const rawMime = blob.type.split(';')[0] || 'audio/webm';
-      const allowedMimes = ['audio/webm', 'audio/mp4', 'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/ogg'];
-      const mimeType = allowedMimes.includes(rawMime) ? rawMime : 'audio/webm';
-
-      const response = await fetch('/api/ai/transcribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ audioBase64: base64, mimeType, language: lang }),
-      });
-      const data = (await response.json()) as { transcript?: string; message?: string };
-      if (!response.ok) {
-        throw new Error(data.message || 'Voice transcription failed.');
-      }
-      if (data.transcript) {
-        setDescription((prev) => (prev.trim() ? `${prev.trim()} ${data.transcript}` : data.transcript!));
-        setAnalysis(null);
-        onToast(isRtl ? 'تم تحويل الصوت إلى نص بنجاح.' : 'Voice recording transcribed.');
-      } else {
-        onToast(isRtl ? 'لم يتم التقاط كلام واضح في التسجيل.' : 'No speech detected in recording.', 'error');
-      }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Transcription error.', 'error');
-    } finally {
-      setTranscribing(false);
     }
   }
 
@@ -461,29 +388,83 @@ export function PilgrimPortal({
               {t.reportLabel}
             </label>
 
-            <button
-              type="button"
-              onClick={recording ? handleStopRecording : handleStartRecording}
-              disabled={transcribing}
-              className={`inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                recording
-                  ? 'border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]'
-                  : 'border-[#D8D1C5] bg-[#FCFBF9] text-[#0B1F3A] hover:bg-[#F2EFE8]'
-              }`}
-            >
-              {recording ? (
-                <>
-                  <Square className="w-3 h-3 fill-current" />
-                  {t.voiceStopBtn}
-                </>
-              ) : (
-                <>
-                  <Mic className="w-3.5 h-3.5 text-[#0F766E]" />
-                  {transcribing ? t.voiceTranscribing : t.voiceRecordBtn}
-                </>
+            <div className="flex flex-wrap items-center gap-2">
+              {description.trim().length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => voice.speakText('draft', description, pack.speechLocale)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-[#D8D1C5] bg-[#FCFBF9] text-[#0B1F3A] hover:bg-[#F2EFE8] transition-colors whitespace-nowrap"
+                >
+                  {voice.speakingId === 'draft' ? (
+                    <>
+                      <VolumeX className="w-3.5 h-3.5 text-[#B91C1C]" />
+                      {isRtl ? 'إيقاف الصوت' : 'Stop Audio'}
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5 text-[#0F766E]" />
+                      {isRtl ? 'استماع للنص' : 'Listen'}
+                    </>
+                  )}
+                </button>
               )}
-            </button>
+
+              <button
+                type="button"
+                onClick={voice.listening ? voice.stopListening : voice.startListening}
+                disabled={voice.transcribing}
+                className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                  voice.listening
+                    ? 'border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C]'
+                    : 'border-[#0F766E] bg-[#0F766E] text-white hover:bg-[#115E59]'
+                }`}
+              >
+                {voice.listening ? (
+                  <>
+                    <Square className="w-3 h-3 fill-current" />
+                    <span>{isRtl ? 'إيقاف التحدث' : 'Stop Speaking'}</span>
+                    <span className="font-mono tabular-nums text-[11px]">{voice.formattedTime}</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3.5 h-3.5" />
+                    <span>
+                      {voice.transcribing
+                        ? t.voiceTranscribing
+                        : isRtl
+                          ? `التحدث الصوتي (${pack.nativeLabel})`
+                          : `Speak (${pack.nativeLabel})`}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
+
+          {voice.listening && (
+            <div
+              dir={pack.dir}
+              className="px-3.5 py-2.5 rounded-md border border-[#99F6E4] bg-[#F0FDFA] text-xs text-[#115E59] flex flex-wrap items-center justify-between gap-2"
+            >
+              <span className="font-medium">
+                {voice.interimText
+                  ? voice.interimText
+                  : isRtl
+                    ? 'الميكروفون مفتوح — تحدث الآن وسيظهر كلامك مباشرةً في المربع...'
+                    : 'Microphone active — speak now and words will appear live...'}
+              </span>
+              <span className="font-mono text-[11px] tabular-nums shrink-0">
+                {voice.voiceEngine === 'live'
+                  ? isRtl
+                    ? 'تحويل فوري'
+                    : 'Live'
+                  : isRtl
+                    ? 'تسجيل صوتي'
+                    : 'Recording'}{' '}
+                · {voice.formattedTime}
+              </span>
+            </div>
+          )}
 
           <textarea
             id="sura-report-text"
@@ -636,6 +617,28 @@ export function PilgrimPortal({
               <h2 className="text-sm font-semibold text-[#0B1F3A]">{t.aiPreviewTitle}</h2>
               <p className="text-xs text-[#8C7A5B] mt-0.5">{t.aiAdvisoryTag}</p>
             </div>
+            {analysis && (
+              <button
+                type="button"
+                onClick={() =>
+                  voice.speakText(
+                    'ai_summary',
+                    isRtl
+                      ? `${analysis.titleAr}. ${analysis.summaryAr}`
+                      : `${analysis.titleEn}. ${analysis.summaryEn}`,
+                    isRtl ? 'ar-SA' : 'en-US',
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[#D8D1C5] bg-[#FCFBF9] text-[#0B1F3A] hover:bg-[#F2EFE8] shrink-0"
+              >
+                {voice.speakingId === 'ai_summary' ? (
+                  <VolumeX className="w-3.5 h-3.5 text-[#B91C1C]" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5 text-[#0F766E]" />
+                )}
+                <span>{voice.speakingId === 'ai_summary' ? (isRtl ? 'إيقاف' : 'Stop') : (isRtl ? 'استماع' : 'Listen')}</span>
+              </button>
+            )}
           </div>
 
           {!analysis ? (
@@ -754,7 +757,21 @@ export function PilgrimPortal({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-mono font-semibold text-[#0F766E]">{item.id}</span>
-                  <span className="text-[#64748B]">{CATEGORY_LABELS[item.category][lang]}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[#64748B]">{CATEGORY_LABELS[item.category][lang]}</span>
+                    <button
+                      type="button"
+                      aria-label={isRtl ? 'استماع للبند' : 'Read clause aloud'}
+                      onClick={() => voice.speakText(`clause_${item.id}`, pack.clauses[item.id], pack.speechLocale)}
+                      className="p-1 rounded hover:bg-[#EDE9E0] text-[#0F766E]"
+                    >
+                      {voice.speakingId === `clause_${item.id}` ? (
+                        <VolumeX className="w-3.5 h-3.5 text-[#B91C1C]" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <p className="text-xs text-[#1E293B] leading-relaxed">{pack.clauses[item.id]}</p>
               </div>
